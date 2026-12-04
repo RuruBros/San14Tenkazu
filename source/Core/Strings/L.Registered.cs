@@ -9,7 +9,6 @@ internal static partial class L
         private static string T([CallerMemberName] string key = "") => Get(nameof(Registered) + "." + key);
         internal static string Title => T();
         internal static string Button => T();
-        internal static string RunningTitle => T();
         internal static string ReadOnlyTitle => T();
         internal static string Tip => T();
         internal static string RunningTip => T();

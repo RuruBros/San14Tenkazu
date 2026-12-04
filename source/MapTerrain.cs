@@ -261,9 +261,6 @@ internal static class MapTerrain
         47091, // 46 운남
     ];
 
-    // The hexes of the county seats and of the ports.
-    internal static readonly int[] SeatTiles = TilesOf(Seat), PortTiles = TilesOf(Port);
-
     private static int[] TilesOf(int type) => Enumerable.Range(0, Terrain.Length).Where(tile => Terrain[tile] == type).ToArray();
 
     internal static IEnumerable<int> TilesOf(int type, byte[]? terrain) => terrain is null ? TilesOf(type)

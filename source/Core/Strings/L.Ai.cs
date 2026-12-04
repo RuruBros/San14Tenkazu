@@ -15,7 +15,6 @@ internal static partial class L
         internal static string ToolTip => T();
         internal static string Title => T();
         internal static string Trees => T();
-        internal static string Decisions => T();
         internal static string Search => T();
         internal static string SearchTip => T();
         internal static string Reread => T();

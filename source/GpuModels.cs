@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
-using Vortice.Mathematics;
 using W = System.Windows;
 using WM = System.Windows.Media;
 using WMI = System.Windows.Media.Imaging;

@@ -1,7 +1,6 @@
 using System.Globalization;
 using W = System.Windows;
 using WC = System.Windows.Controls;
-using WD = System.Windows.Documents;
 using WI = System.Windows.Input;
 using WM = System.Windows.Media;
 using WP = System.Windows.Controls.Primitives;

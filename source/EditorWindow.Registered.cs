@@ -1,4 +1,3 @@
-using W = System.Windows;
 using WC = System.Windows.Controls;
 using WT = System.Windows.Threading;
 

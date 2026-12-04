@@ -356,10 +356,6 @@ internal sealed partial class EditorWindow
             || OfficerFields.Tactics.Any(f => Named(catalog.Tactics, officer[f]));
     }
 
-    // An officer's force over the base he belongs to, the two lines of one cell.
-    private static string ForceAndBase(GameSnapshot data, OfficerRecord officer) =>
-        data.ForceName(data.ForceOfCorps(officer.Corps)) + "\n" + data.BaseName(officer.BaseId);
-
     private List<GameTable.Row> UnitRows()
     {
         if (snapshot is not { } data || layout?.UnitCount == 0) return [];

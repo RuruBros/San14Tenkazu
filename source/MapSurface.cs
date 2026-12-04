@@ -805,11 +805,8 @@ internal sealed partial class MapSurface : WC.Grid
         return image;
     }
 
-    // Where a city or a unit is on screen now (DIPs in this surface), for cards opened beside them.
+    // Where a city is on screen now (DIPs in this surface), for cards opened beside it.
     internal W.Point CityOnScreen(int id) => CityTile(id) is { } tile ? TilePoint(tile) : new W.Point(double.NegativeInfinity, double.NegativeInfinity);
-
-    internal W.Point? UnitOnScreen((int Slot, int Commander) unit) =>
-        glides.TryGetValue(unit, out Glide? glide) ? ToScreen(Position(glide, Now)) : null;
 
     private sealed class ModelLayer : W.FrameworkElement
     {

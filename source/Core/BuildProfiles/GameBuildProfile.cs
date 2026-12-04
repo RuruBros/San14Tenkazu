@@ -49,7 +49,7 @@ internal sealed class GameBuildProfile
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     internal byte[] ReadResource(string name)
     {
-        if (!resources.TryGetValue(name, out var expected)) throw new InvalidDataException("Resource is outside this build profile");
+        if (!resources.ContainsKey(name)) throw new InvalidDataException("Resource is outside this build profile");
         using var stream = typeof(GameBuildProfile).Assembly.GetManifestResourceStream(name)
             ?? throw new InvalidDataException("Build profile resource is missing: " + name);
         using var bytes = new MemoryStream(); stream.CopyTo(bytes);

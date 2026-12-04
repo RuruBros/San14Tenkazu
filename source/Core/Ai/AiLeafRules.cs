@@ -18,7 +18,6 @@ internal static class AiLeafRules
     internal static ulong[] RemoveAll(IReadOnlyList<ulong> source, ulong value) => source.Where(p => p != value).ToArray();
     internal static ulong[] AppendDistrict(IReadOnlyList<ulong> source, ulong district, bool valid) =>
         valid ? [.. source, district] : [.. source];
-    internal static ulong[] UniqueInOrder(IEnumerable<ulong> source) => source.Distinct().ToArray();
 
     internal static int ResolutionStatus(bool helperSucceeded) => helperSucceeded ? 1 : 2;
     internal static bool InspectNeedsCandidates(int reserve) => reserve >= 500;

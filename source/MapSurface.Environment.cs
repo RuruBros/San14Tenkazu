@@ -2,7 +2,6 @@ using San14Tenkazu.EnvironmentRules;
 using W=System.Windows;
 using WC=System.Windows.Controls;
 using WM=System.Windows.Media;
-using WMI=System.Windows.Media.Imaging;
 namespace San14Tenkazu;
 internal sealed partial class MapSurface
 {

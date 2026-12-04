@@ -53,7 +53,7 @@ internal static partial class GameMemory
             if (cancellationToken.IsCancellationRequested) break; // Finish recovery before honoring a stop.
             WithProfiledEditSession(identity, layout, (handle, data) =>
             {
-                RequireCompleteTrialWorld(identity, layout, baseline, data);
+                RequireCompleteTrialWorld(baseline, data);
                 if (trial.SeededProvocation)
                 {
                     var unit = data.Units.SingleOrDefault(u => u.Address == trial.Steps[0][0].Address);
@@ -115,7 +115,7 @@ internal static partial class GameMemory
         }
         int differences = WithProfiledEditSession(identity, layout, (_, data) =>
         {
-            RequireCompleteTrialWorld(identity, layout, baseline, data);
+            RequireCompleteTrialWorld(baseline, data);
             var beforeRecords = CompleteSnapshotRecords(baseline).ToDictionary(r => r.Address);
             var after = CompleteSnapshotRecords(data).ToDictionary(r => r.Address);
             int count = 0;
@@ -146,7 +146,7 @@ internal static partial class GameMemory
         return new(passed, prepared.Plan.Missing.Length, cancelled, differences);
     }
 
-    private static void RequireCompleteTrialWorld(GameIdentity identity, GameLayout layout, GameSnapshot baseline, GameSnapshot now)
+    private static void RequireCompleteTrialWorld(GameSnapshot baseline, GameSnapshot now)
     {
         if (now.Session?.IsPlaying != true || baseline.Session?.Entries[2].Address != now.Session.Entries[2].Address ||
             now.Date != baseline.Date || now.Hour != baseline.Hour || now.PlayerForce != baseline.PlayerForce ||

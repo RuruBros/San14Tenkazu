@@ -1,4 +1,3 @@
-using System.Text.Json;
 using San14Tenkazu.Formulas;
 
 namespace San14Tenkazu.Tests.Formulas;

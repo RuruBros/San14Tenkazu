@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Reflection;
 using San14Tenkazu;
 using W = System.Windows;
 using WM = System.Windows.Media;

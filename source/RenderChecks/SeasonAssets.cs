@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.IO;
 using System.Text.Json;
-using San14Tenkazu;
 using San14Tenkazu.Seasons;
 using WM=System.Windows.Media;
 using WMI=System.Windows.Media.Imaging;

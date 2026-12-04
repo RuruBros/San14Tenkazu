@@ -1,6 +1,5 @@
 #if LOCAL_DEVELOPER
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using San14Tenkazu.EnvironmentRules;
 using San14Tenkazu.Seasons;

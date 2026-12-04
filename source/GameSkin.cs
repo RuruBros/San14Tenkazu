@@ -1,5 +1,3 @@
-using System.Drawing.Text;
-
 namespace San14Tenkazu;
 
 // The colours of the editor's buttons and tabs: every one is drawn from one recipe (a rounded plate with

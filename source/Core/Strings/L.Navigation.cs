@@ -18,6 +18,5 @@ internal static partial class L
         internal static string Location(object? category, object? name) => Format(T(), (nameof(category), category), (nameof(name), name));
         internal static string AncientTool => T();
         internal static string AncientNote => T();
-        internal static string RegisteredNote => T();
     }
 }

@@ -83,7 +83,6 @@ internal static partial class L
         internal static string RestoreTip => T();
         internal static string Note => T();
         internal static string ValueHint => T();
-        internal static string Tactics => T();
         internal static string Unchanged => T();
         internal static string Applied => T();
         internal static string Waiting => T();
@@ -102,7 +101,6 @@ internal static partial class L
         internal static string Count(object? count) => Format(T(), (nameof(count), count));
         internal static string Initialized => T();
         internal static string Rechecking => T();
-        internal static string Tactic(object? kind) => Format(T(), (nameof(kind), kind));
         internal static string Edit(object? name) => Format(T(), (nameof(name), name));
         internal static string RestoreAsk(object? name) => Format(T(), (nameof(name), name));
         internal static string Change(object? name, object? field, object? before, object? after) =>

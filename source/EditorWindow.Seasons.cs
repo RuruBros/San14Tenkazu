@@ -2,7 +2,6 @@ using System.ComponentModel;
 using San14Tenkazu.Seasons;
 using W = System.Windows;
 using WC = System.Windows.Controls;
-using WM = System.Windows.Media;
 
 namespace San14Tenkazu;
 

@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using W = System.Windows;
 using WC = System.Windows.Controls;
 using WD = System.Windows.Documents;

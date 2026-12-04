@@ -1,5 +1,3 @@
-using System.Runtime.InteropServices;
-
 namespace San14Tenkazu;
 
 internal static partial class GameMemory

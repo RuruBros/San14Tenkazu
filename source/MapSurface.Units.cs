@@ -1,5 +1,4 @@
-﻿using System.Globalization;
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using W = System.Windows;
 using WC = System.Windows.Controls;
 using WI = System.Windows.Input;

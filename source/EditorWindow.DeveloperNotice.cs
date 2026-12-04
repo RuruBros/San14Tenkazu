@@ -1,5 +1,4 @@
 #if LOCAL_DEVELOPER
-using San14Tenkazu.Seasons;
 namespace San14Tenkazu;
 internal sealed partial class EditorWindow
 {

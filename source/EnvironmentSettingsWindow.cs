@@ -15,7 +15,6 @@ internal sealed class EnvironmentSettingsWindow:W.Window
     private readonly Dictionary<string,(string Label,int Max,int Scale)> limits=[];
     private readonly WC.ListBox history=new(){Height=130,Background=CardSkin.Parchment,BorderBrush=CardSkin.Gold};
     private readonly WC.StackPanel visual=new();
-    private readonly W.FrameworkElement seasonChoices;
     private readonly WC.RadioButton seasonOn,seasonOff;
     private readonly WC.TextBlock savedStatus=Text(""),pending=Text("");
     internal readonly WC.TabControl Tabs=new(){Background=CardSkin.Parchment,BorderBrush=CardSkin.Gold};
@@ -25,7 +24,7 @@ internal sealed class EnvironmentSettingsWindow:W.Window
     private bool canApply,validInputs;
     internal EnvironmentSettingsWindow(W.FrameworkElement seasonChoices,WC.RadioButton seasonOn,WC.RadioButton seasonOff,EnvironmentSettings settings,IEnumerable<string> events)
     {
-        this.seasonChoices=seasonChoices;this.seasonOn=seasonOn;this.seasonOff=seasonOff;saved=settings;
+        this.seasonOn=seasonOn;this.seasonOff=seasonOff;saved=settings;
         Title=L.Environment.WindowPrefix+" "+L.Environment.Menu;Width=760;Height=800;MinWidth=580;MinHeight=580;
         MaxHeight=W.SystemParameters.WorkArea.Height;
         ShowInTaskbar=false;WindowStartupLocation=W.WindowStartupLocation.CenterOwner;Background=CardSkin.Parchment;

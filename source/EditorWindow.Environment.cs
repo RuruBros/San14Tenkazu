@@ -1,6 +1,5 @@
 using San14Tenkazu.EnvironmentRules;
 using San14Tenkazu.Seasons;
-using W=System.Windows;
 using WC=System.Windows.Controls;
 namespace San14Tenkazu;
 

@@ -1,13 +1,11 @@
 using System.Diagnostics;
 using System.IO;
-using System.Reflection;
 using System.Text.Json;
 using San14Tenkazu;
 using San14Tenkazu.Seasons;
 using San14Tenkazu.Tests;
 using W = System.Windows;
 using WC = System.Windows.Controls;
-using WI = System.Windows.Input;
 using WM = System.Windows.Media;
 using WMI = System.Windows.Media.Imaging;
 using WT = System.Windows.Threading;

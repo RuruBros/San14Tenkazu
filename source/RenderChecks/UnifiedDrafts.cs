@@ -4,7 +4,6 @@ using San14Tenkazu;
 using San14Tenkazu.Tests;
 using W = System.Windows;
 using WC = System.Windows.Controls;
-using WI = System.Windows.Input;
 using WM = System.Windows.Media;
 using WMI = System.Windows.Media.Imaging;
 

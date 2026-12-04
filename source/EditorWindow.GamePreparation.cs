@@ -2,36 +2,8 @@ namespace San14Tenkazu;
 
 internal sealed partial class EditorWindow
 {
-    private GamePreparationWindow? gamePreparationWindow;
     private CancellationTokenSource? gamePreparationCancellation;
     private readonly GamePreparationAccess gamePreparationAccess;
-
-    private PlateButton BuildGamePreparationMenu()
-    {
-        var button = new PlateButton(L.Preparation.Menu);
-        button.Click += () =>
-        {
-            if (gamePreparationWindow is { } open) { open.Activate(); return; }
-            if (busy) return;
-            try
-            {
-                string build = gamePreparationAccess.Build();
-                var saved = runtimeRuleFile.ForBuild(build).Read();
-                saved?.CheckBuild(build);
-                var window = gamePreparationWindow = new GamePreparationWindow(saved) { Owner = this, Build = build };
-                window.Launch.Click += async () => await PrepareGameAsync(window);
-                window.Cancel.Click += () => gamePreparationCancellation?.Cancel();
-                window.Closing += (_, e) =>
-                {
-                    if (gamePreparationCancellation is not null) { gamePreparationCancellation.Cancel(); e.Cancel = true; }
-                };
-                window.Closed += (_, _) => gamePreparationWindow = null;
-                window.Show();
-            }
-            catch (Exception error) { ReportError(error); }
-        };
-        return button;
-    }
 
     private async Task PrepareGameAsync(GamePreparationWindow window)
     {

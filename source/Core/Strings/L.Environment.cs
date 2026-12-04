@@ -6,13 +6,13 @@ internal static partial class L
     {
         private static string T([CallerMemberName]string key="")=>Get(nameof(Environment)+"."+key);
         internal static string Menu=>T();internal static string MenuTip=>T();internal static string Visual=>T();
-        internal static string VisualHint=>T();internal static string Busy=>T();
+        internal static string VisualHint=>T();
         internal static string WeatherVisual=>T();internal static string RainVisual=>T();internal static string SnowVisual=>T();internal static string WeatherVisualHint=>T();
-        internal static string Weather=>T();internal static string Disasters=>T();internal static string Rain=>T();
+        internal static string Rain=>T();
         internal static string Snow=>T();internal static string Morale=>T();internal static string Flood=>T();
         internal static string Wildfire=>T();internal static string Drought=>T();internal static string Blizzard=>T();internal static string Heatwave=>T();
         internal static string Apply=>T();internal static string DisableAll=>T();internal static string Close=>T();
-        internal static string Rules=>T();internal static string History=>T();internal static string NoEvents=>T();
+        internal static string Rules=>T();internal static string NoEvents=>T();
         internal static string Independent=>T();internal static string Losses=>T();internal static string InvalidSettings=>T();
         internal static string SettingsMoved=>T();internal static string RegionUnavailable=>T();internal static string NotApplied=>T();
         internal static string Applying=>T();internal static string Off=>T();internal static string Saved=>T();

@@ -12,10 +12,7 @@ internal static partial class L
         internal static string Label=>T();
         internal static string OnChoice=>T();
         internal static string OffChoice=>T();
-        internal static string OffButton=>T();
-        internal static string OnButton=>T();
         internal static string RecoverButton=>T();
-        internal static string CancelButton=>T();
         internal static string Tip=>T();
         internal static string OnTip=>T();
         internal static string OffTip=>T();
@@ -53,8 +50,6 @@ internal static partial class L
         internal static string TargetGone => T();
         internal static string NothingChanged => T();
         internal static string Title => T();
-        internal static string Lists => T();
-        internal static string ListsTip => T();
         internal static string Panel => T();
         internal static string PanelTip => T();
         internal static string PanelCloseTip => T();
@@ -66,7 +61,6 @@ internal static partial class L
         internal static string RereadTip => T();
         internal static string CancelSearch => T();
         internal static string CancelSearchTip => T();
-        internal static string StartGame => T();
         internal static string DiscardAndClose => T();
         internal static string WelcomeCards => T();
         internal static string WelcomeWrites => T();
@@ -286,7 +280,6 @@ internal static partial class L
         internal static string NothingToChange(object? what) => Format(T(), (nameof(what), what));
         internal static string AndMore(object? count) => Format(T(), (nameof(count), count));
         internal static string WritesTo(object? what, object? count, object? names) => Format(T(), (nameof(what), what), (nameof(count), count), (nameof(names), names));
-        internal static string Loyalty150(object? who) => Format(T(), (nameof(who), who));
     }
 
     // 목록 창
@@ -317,9 +310,6 @@ internal static partial class L
         internal static string LockedAncients => T();
         internal static string ConnectToSee => T();
         internal static string ArtFound(object? count) => Format(T(), (nameof(count), count));
-        internal static string CloseTip => T();
-        internal static string EditorTab => T();
-        internal static string SelectEditor => T();
         internal static string EditCellTip => T();
         internal static string DraftCellTip => T();
         internal static string DraftApplyNote => T();
@@ -394,7 +384,6 @@ internal static partial class L
         internal static string ForwardTip => T();
         internal static string Apply => T();
         internal static string ApplyTip => T();
-        internal static string CloseTip => T();
         internal static string RemoveTip => T();
         internal static string GameValue(object? value) => Format(T(), (nameof(value), value));
         internal static string UnnamedNumberTip => T();
@@ -484,7 +473,6 @@ internal static partial class L
         internal static string LevelsNote(object? steps, object? levels) => Format(T(), (nameof(steps), steps), (nameof(levels), levels));
         internal static string BulkRow => T();
         internal static string BulkTip(object? field, object? min, object? max) => Format(T(), (nameof(field), field), (nameof(min), min), (nameof(max), max));
-        internal static string BulkApply => T();
         internal static string BulkApplyTip => T();
         internal static string GovernedByLord => T();
         internal static string OccupiedBy(object? occupier) => Format(T(), (nameof(occupier), occupier));
@@ -535,7 +523,6 @@ internal static partial class L
         internal static string OtherForce => T();
         internal static string Move => T();
         internal static string Send => T();
-        internal static string Dismiss => T();
         internal static string Likes => T();
         internal static string Dislikes => T();
         internal static string BasicPage => T();
@@ -582,7 +569,6 @@ internal static partial class L
         internal static string TransferNote => T();
         internal static string RecruitingForce => T();
         internal static string Recruit => T();
-        internal static string Release => T();
         internal static string FreeNote(object? loyalty) => Format(T(), (nameof(loyalty), loyalty));
         internal static string PrisonerNote(object? months) => Format(T(), (nameof(months), months));
         internal static string HiddenNote => T();

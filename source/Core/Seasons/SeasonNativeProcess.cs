@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -29,7 +28,6 @@ internal sealed class SeasonNativeProcess:IDisposable
     private readonly bool environment;
     private readonly GameBuildProfile profile;
     private readonly (ulong Rva,int Size,string Hash)[] targets;
-    private static readonly (ulong Rva,int Size,string Hash)[] Targets=GameBuildFacts.SeasonTargets();
     [StructLayout(LayoutKind.Explicit,Size=48)] private struct Region
     {
         [FieldOffset(0)] internal IntPtr Base;

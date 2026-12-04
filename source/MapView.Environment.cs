@@ -1,5 +1,4 @@
 using San14Tenkazu.EnvironmentRules;
-using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using WMI=System.Windows.Media.Imaging;
 namespace San14Tenkazu;

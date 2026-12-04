@@ -38,8 +38,6 @@ internal sealed class RulerSuccessionBody(World w, CorpsLifecycle corps, Command
     RulerPolicy policy, HistoryLog history, RulerSuccessionPresentation presentation, RulerSuccessionEngine engine,
     bool uiHistorySuppressed, OfficerLifecycle? officers = null)
 {
-    internal const string DepartureLoyaltyLimit = "departure_loyalty_limit";
-
     internal Rec ApplyNpcWithoutRebellion(Rec dying)
     {
         if (!uiHistorySuppressed || !history.Suppressed)

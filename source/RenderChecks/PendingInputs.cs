@@ -5,7 +5,6 @@ using San14Tenkazu;
 using W = System.Windows;
 using WC = System.Windows.Controls;
 using WI = System.Windows.Input;
-using WT = System.Windows.Threading;
 
 internal static partial class RenderChecks
 {
