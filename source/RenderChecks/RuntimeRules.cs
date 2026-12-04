@@ -123,6 +123,17 @@ internal static partial class RenderChecks
             catch (InvalidOperationException) { refused = true; }
             Require(refused, "active-instruction-range-refused");
             tick = Tick(); Thread.Sleep(40); Require(Tick() > tick, "worker-resumed-after-refusal");
+            // The path taken when the process-wide call is answered without suspending anything.
+            using (RuntimeProcessFreeze.Acquire(worker.Handle, worker.Id, [], processWide: false))
+            {
+                tick = Tick(); Thread.Sleep(40); Require(Tick() == tick, "all-worker-threads-frozen-one-by-one");
+            }
+            Thread.Sleep(40); Require(Tick() > tick, "worker-resumed-after-one-by-one");
+            refused = false;
+            try { using var lease = RuntimeProcessFreeze.Acquire(worker.Handle, worker.Id, [(0UL, ulong.MaxValue)], processWide: false); }
+            catch (InvalidOperationException) { refused = true; }
+            Require(refused, "active-instruction-range-refused-one-by-one");
+            tick = Tick(); Thread.Sleep(40); Require(Tick() > tick, "worker-resumed-after-one-by-one-refusal");
         }
         finally { if (!worker.HasExited) worker.Kill(); worker.WaitForExit(5000); }
 
