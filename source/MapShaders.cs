@@ -261,13 +261,13 @@ internal sealed class MapShaders : IDisposable
 
     private static ID3D11ShaderResourceView View(ID3D11Device device, Format format, int width, int height, int arraySize, int mips, (byte[] Data, int Offset, int Pitch, int Bytes)[] parts)
     {
-        var pins = parts.Select(p => p.Data).Distinct().Select(d => GCHandle.Alloc(d, GCHandleType.Pinned)).ToList();
+        var pins = new List<GCHandle>(parts.Length);
         try
         {
+            foreach (byte[] data in parts.Select(p => p.Data).Distinct())
+                pins.Add(GCHandle.Alloc(data, GCHandleType.Pinned));
             var initial = parts.Select(p => new SubresourceData(Marshal.UnsafeAddrOfPinnedArrayElement(p.Data, p.Offset), (uint)p.Pitch, (uint)p.Bytes)).ToArray();
-            using ID3D11Texture2D texture = device.CreateTexture2D(
-                new Texture2DDescription(format, (uint)width, (uint)height, (uint)arraySize, (uint)mips, BindFlags.ShaderResource, ResourceUsage.Immutable), initial);
-            return device.CreateShaderResourceView(texture);
+            return View(device, format, width, height, arraySize, mips, initial);
         }
         finally
         {

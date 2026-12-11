@@ -189,6 +189,54 @@ public sealed class GameSaveTests
         finally { Directory.Delete(directory, true); }
     }
 
+    [Fact]
+    public void LocatorDistinguishesRequestedTableSizesAndReusesUnchangedResults()
+    {
+        WithSave(file =>
+        {
+            Assert.Null(GameSaveLocator.Parse(file, Count + 1));
+            var save = GameSaveLocator.Parse(file, Count);
+            Assert.NotNull(save);
+            Assert.Same(save, GameSaveLocator.Parse(new FileInfo(file.FullName), Count));
+            Assert.Null(GameSaveLocator.Parse(file, Count + 1));
+        });
+    }
+
+    [Fact]
+    public void LocatorRetriesAfterAFileLockWithoutRequiringAnotherSave()
+    {
+        WithSave(file =>
+        {
+            using (file.Open(FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert.Null(GameSaveLocator.Parse(file, Count));
+            Assert.NotNull(GameSaveLocator.Parse(file, Count));
+        });
+    }
+
+    [Fact]
+    public void LocatorRefreshesReusedFileInfoAndSkipsDeletedCandidates()
+    {
+        WithSave(file =>
+        {
+            Assert.NotNull(GameSaveLocator.Parse(file, Count));
+            File.WriteAllBytes(file.FullName, [1, 2, 3]);
+            Assert.Null(GameSaveLocator.Parse(file, Count));
+            file.Delete();
+            Assert.Null(GameSaveLocator.Parse(new FileInfo(file.FullName), Count));
+        });
+    }
+
+    private static void WithSave(Action<FileInfo> test)
+    {
+        var file = new FileInfo(Path.GetTempFileName());
+        try
+        {
+            File.WriteAllBytes(file.FullName, SyntheticSave(Count, _ => new byte[GameSaveFile.RecordSize]).File);
+            test(file);
+        }
+        finally { file.Delete(); }
+    }
+
     // Opt-in: SAN14_SAVE_VECTOR names a JSON with {"save": path, "officers": N, "records": [{"index","id","abilities","experience","traits"}]}
     // produced by running the game's own deserializer in Unicorn (source/Reverse/save_officers_emulate.py) over a real save.
     [Fact]

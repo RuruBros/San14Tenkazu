@@ -62,6 +62,8 @@ internal static partial class RenderChecks
         try
         {
             Set(editor, "game", identity); Set(editor, "layout", layout); Set(editor, "snapshot", before);
+            Call(editor, "ShowOfficer", before, before.OfficerById[11]);
+            Check(Get<int>(editor, "portraitFace") == -1, "unindexed-portrait-remains-eligible-for-loading");
             var task = (Task)Call(editor, "LiveRefreshAsync")!;
             Pump(() => entered.IsSet);
             Set(surface, "dragged", true); release.Set(); Pump(() => task.IsCompleted); task.GetAwaiter().GetResult();
@@ -168,8 +170,14 @@ internal static partial class RenderChecks
             // to exercise a real read already in flight when the owner window closes.
             var closingSnapshot = fresh; Set(editor, "snapshot", closingSnapshot);
             task = (Task)Call(editor, "LiveRefreshAsync")!; Pump(() => entered.IsSet);
+            var timers = new[] { "liveTimer", "searchTimer", "iconTimer", "aiRetry" }
+                .Select(name => Get<WT.DispatcherTimer>(editor, name)).ToArray();
+            foreach (var active in timers) active.Start();
             editor.Close(); release.Set(); Pump(() => task.IsCompleted); task.GetAwaiter().GetResult();
             Check(ReferenceEquals(Get<GameSnapshot>(editor, "snapshot"), closingSnapshot), "closed-editor-rejects-inflight-memory-result");
+            Call(editor, "ScheduleAiRetry");
+            Call(editor, "LoadOfficerIcons");
+            Check(timers.All(active => !active.IsEnabled), "closed-editor-stops-refresh-search-icon-and-retry-timers");
             File.WriteAllText(Path.Combine(output, "summary.json"), JsonSerializer.Serialize(new { gameAccess = false, reads, cases }));
             Console.WriteLine($"PASS refresh regressions: {cases.Count} checks; gameAccess=false");
         }

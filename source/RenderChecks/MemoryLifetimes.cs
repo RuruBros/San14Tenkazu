@@ -44,6 +44,15 @@ internal static partial class RenderChecks
             CheckReplacedOfficerTables(results);
             CheckVisualSubscriptions(results);
             CheckShieldWaitingList(results);
+            CheckCollected("Retired map shadow", () =>
+            {
+                var image = System.Windows.Media.Imaging.BitmapSource.Create(2, 2, 96, 96, WM.PixelFormats.Bgra32, null, new byte[16], 8);
+                image.Freeze();
+                var faded = typeof(MapSurface).GetMethod("Faded", BindingFlags.Static | BindingFlags.NonPublic)!;
+                var brush = (WM.ImageBrush)faded.Invoke(null, [image, 0.4])!;
+                Require(brush.IsFrozen && ReferenceEquals(brush, faded.Invoke(null, [image, 0.4])), "Shadow brush was not reused");
+                return image;
+            }, 12, results);
             CheckBoundedUiLog(results);
             CheckBoundedRenderLog(results);
             CheckGpuConstructionCleanup(results);

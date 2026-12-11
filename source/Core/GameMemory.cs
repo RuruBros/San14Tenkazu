@@ -837,161 +837,24 @@ internal static partial class GameMemory
         {
             if (readOnly is not null) RequireSnapshotRoot(handle, identity, layout, readOnly, session!);
             using var buffers = new SnapshotReadBuffers();
-            int citySlots = (layout.Tribes ? TribeLast : CityCount) + 1;
-            byte[] allCities = buffers.Read(handle, layout.CityArray, citySlots * CityStride);
-            var cities = new CityRecord[citySlots];
-            for (int id = 0; id < citySlots; id++)
-            {
-                byte[] data = Slice(allCities, id, CityStride);
-                ValidateCity(data, identity.Classes.City, id);
-                cities[id] = new CityRecord(id, layout.CityArray + (ulong)(id * CityStride), data);
-            }
-
-            byte[] allCounties = buffers.Read(handle, layout.CountyArray, layout.CountyCount * CountyStride);
-            var counties = new List<CountyRecord>();
-            for (int index = 0; index < layout.CountyCount; index++)
-            {
-                byte[] data = Slice(allCounties, index, CountyStride);
-                RequireVtable(data, identity.Classes.County, L.Terms.RecordCounty);
-                if (data[CountyFields.HomeCityOffset] > 0 && data[CountyFields.HomeCityOffset] < citySlots)
-                    counties.Add(new CountyRecord(index, layout.CountyArray + (ulong)(index * CountyStride), data));
-            }
-
-            byte[] allOfficers = buffers.Read(handle, layout.OfficerArray, layout.OfficerCount * OfficerStride);
-            var officers = new List<OfficerRecord>();
-            for (int slot = 1; slot < layout.OfficerCount; slot++)
-            {
-                byte[] data = Slice(allOfficers, slot, OfficerStride);
-                RequireVtable(data, identity.Classes.Officer, L.Terms.RecordOfficer);
-                var officer = new OfficerRecord(slot, layout.OfficerArray + (ulong)(slot * OfficerStride), data);
-                if (officer.Id != 0 && officer.Name.Length > 0) officers.Add(officer);
-            }
-
-            byte[] tiles = buffers.Read(handle, layout.TileArray, TileCount * TileStride);
-            RequireVtable(tiles, identity.Classes.Tile, L.Terms.RecordMap);
-            (byte[] owners, ushort[] tileCounties) = ReadTileMap(tiles.AsSpan(0, TileCount * TileStride), before?.TileOwners, before?.TileCounties);
-            byte[] terrainTypes = ReadTerrainMap(tiles.AsSpan(0, TileCount * TileStride), before?.Terrain);
-
-            // Castle buildings are type 1 (cities and tribes), gates type 2; the tile under them names the base.
-            // Types 3 and up are facilities forces built (the records past ~3000 are not buildings in use).
-            byte[] allBuildings = buffers.Read(handle, layout.BuildingArray, layout.BuildingCount * BuildingStride);
-            var castles = new Dictionary<int, BuildingRecord>();
-            var gateBuildings = new Dictionary<int, BuildingRecord>();
-            var facilities = new List<Facility>();
-            for (int index = 0; index < layout.BuildingCount; index++)
-            {
-                byte[] data = Slice(allBuildings, index, BuildingStride);
-                RequireVtable(data, identity.Classes.Building, L.Terms.RecordBuilding);
-                int tile = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(BuildingTileOffset));
-                if (tile >= TileCount) continue;
-                int type = data[BuildingTypeOffset], durability = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(BuildingDurabilityOffset));
-                int baseId = BinaryPrimitives.ReadUInt16LittleEndian(tiles.AsSpan(tile * TileStride + TileBaseOffset));
-                if (type == 1 && baseId is >= 1 and <= TribeLast)
-                    castles[baseId] = new BuildingRecord(index, layout.BuildingArray + (ulong)(index * BuildingStride), data);
-                else if (type == 2 && baseId is >= GateFirst and <= GateLast)
-                    gateBuildings[baseId] = new BuildingRecord(index, layout.BuildingArray + (ulong)(index * BuildingStride), data);
-                else if (type is >= 3 and <= 17 && durability > 0)
-                    facilities.Add(Facility.FromBuilding(new BuildingRecord(index, layout.BuildingArray + (ulong)(index * BuildingStride), data)));
-            }
-
-            var landmarks = new List<(int Id, int Tile)>();
-            for (int i = 0; i < TileCount; i++)
-                if (BinaryPrimitives.ReadUInt16LittleEndian(tiles.AsSpan(i * TileStride + TileLandmarkOffset)) is var id and >= 1 and <= 100)
-                    landmarks.Add((id, i));
-
-            var tribes = cities.Where(c => c.CityId > 0 && c.IsTribe).ToArray();
-
-            var gates = new List<GateRecord>();
-            byte[] gateBuffer = new byte[GateRead];
-            for (int i = 0; layout.Gates is not null && i < layout.Gates.Length; i++)
-            {
-                int id = GateFirst + i;
-                if (layout.Gates[i] == 0 || !TryRead(handle, layout.Gates[i], gateBuffer) ||
-                    BitConverter.ToUInt64(gateBuffer, 0) != identity.Classes.Gate || BitConverter.ToUInt16(gateBuffer, CityFields.IdOffset) != id) continue;
-                gates.Add(new GateRecord(id, layout.Gates[i], (byte[])gateBuffer.Clone(), gateBuildings.GetValueOrDefault(id)));
-            }
-
-            // Units on the map; the tile under each one names its county.
-            var units = new List<UnitRecord>();
-            if (layout.UnitCount > 0)
-            {
-                byte[] allUnits = buffers.Read(handle, layout.UnitArray, layout.UnitCount * UnitStride);
-                for (int slot = 0; slot < layout.UnitCount; slot++)
-                {
-                    byte[] data = Slice(allUnits, slot, UnitStride);
-                    RequireVtable(data, identity.Classes.Unit, L.Terms.RecordUnit);
-                    int tile = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(UnitFields.TileOffset));
-                    int county = tile < TileCount ? BinaryPrimitives.ReadUInt16LittleEndian(tiles.AsSpan(tile * TileStride + TileCountyOffset)) : 0;
-                    var unit = new UnitRecord(slot, layout.UnitArray + (ulong)(slot * UnitStride), data, county)
-                        { Terrain = UnitTerrainState.Read(tiles.AsSpan(0, TileCount * TileStride), tile) };
-                    if (unit.Kind != 0 && unit.Commander != 0) units.Add(unit);
-                }
-            }
-
-            // Cities and officers belong to a corps; the corps record (+0x10) names the force.
-            var forces = new Dictionary<int, ForceInfo>();
-            var forceRecords = new Dictionary<int, ForceRecord>();
-            var corpsRecords = new Dictionary<int, CorpsRecord>();
-            MilitaryPointCaps? militaryCaps = null;
-            if (identity.Verified || readOnly?.MilitaryCapsRva is > 0)
-            {
-                if (readOnly is not null) ProfiledEdits.RequireCode(readOnly, [CorpsFields.MilitaryPoints],
-                    guard => ReadBytes(handle, identity.ModuleBase + guard.Rva, guard.Length));
-                ulong capsAt = identity.ModuleBase + (readOnly?.MilitaryCapsRva ?? MilitaryPointCaps.Rva);
-                var caps = new MilitaryPointCaps(capsAt, ReadBytes(handle, capsAt, MilitaryPointCaps.Size));
-                if (caps.Valid) militaryCaps = caps;
-            }
-            var corpsForce = new byte[ForceCount];
-            var corpsLeaders = new ushort[ForceCount];
-            byte[] forceBuffer = new byte[ForceRead];
-            byte[] corpsBuffer = new byte[CorpsRead];
-            for (int i = 1; i < ForceCount; i++)
-            {
-                if (layout.Forces[i] != 0 && TryRead(handle, layout.Forces[i], forceBuffer) &&
-                    BitConverter.ToUInt64(forceBuffer, 0) == identity.Classes.Force)
-                {
-                    forces[i] = new ForceInfo(i, BitConverter.ToUInt16(forceBuffer, 0x10), forceBuffer[ForceColorOffset],
-                        CountryName(handle, identity, layout, forceBuffer[ForceCountryOffset]));
-                    forceRecords[i] = new ForceRecord(i, layout.Forces[i], (byte[])forceBuffer.Clone());
-                }
-                if (layout.Corps[i] != 0 && TryRead(handle, layout.Corps[i], corpsBuffer) &&
-                    BitConverter.ToUInt64(corpsBuffer, 0) == identity.Classes.Corps)
-                {
-                    corpsForce[i] = corpsBuffer[0x10];
-                    corpsLeaders[i] = BitConverter.ToUInt16(corpsBuffer, CorpsLeaderOffset);
-                    corpsRecords[i] = new CorpsRecord(i, layout.Corps[i], (byte[])corpsBuffer.Clone());
-                }
-            }
-
-            var items = new List<ItemRecord>();
-            if (layout.ItemCount > 0)
-            {
-                byte[] allItems = buffers.Read(handle, layout.ItemArray, layout.ItemCount * ItemStride);
-                for (int index = 1; index < layout.ItemCount; index++)
-                {
-                    byte[] data = Slice(allItems, index, ItemStride);
-                    RequireVtable(data, identity.Classes.Item, L.Terms.RecordItem);
-                    var item = new ItemRecord(index, layout.ItemArray + (ulong)(index * ItemStride), data);
-                    if (item.Name is { Length: > 0 } name && name != "아이템") items.Add(item);
-                }
-            }
-            List<PersonalityRecord> personalities = ReadPersonalities(handle, identity, layout);
+            var reader = new SnapshotReader(handle, identity, layout, buffers);
+            var cities = reader.Cities();
+            var counties = reader.Counties(cities.Length);
+            var (officers, officerById) = reader.Officers();
+            var tiles = reader.Tiles();
+            var (owners, tileCounties) = ReadTileMap(tiles, before?.TileOwners, before?.TileCounties);
+            byte[] terrainTypes = ReadTerrainMap(tiles, before?.Terrain);
+            var (castles, gateBuildings, facilities) = reader.Buildings(tiles);
+            var landmarks = SnapshotReader.Landmarks(tiles);
+            var gates = reader.Gates(gateBuildings);
+            var units = reader.Units(tiles, tileCounties);
+            var militaryCaps = reader.MilitaryCaps();
+            var (forces, forceRecords, corpsRecords, corpsForce, corpsLeaders) = reader.Forces();
+            var items = reader.Items();
+            var personalities = ReadPersonalities(handle, identity, layout);
             PlayRecord? play = ReadPlayRecord(handle, identity);
             IReadOnlySet<int>? dlcOfficers = identity.Verified ? ReadDlcOfficers(handle, identity) : null;
-
-            int playerForce = -1, hour = -1;
-            bool demoFlag = false;
-            (int Year, int Month, int Day)? date = null;
-            byte[] state = new byte[StateRead], flags = new byte[4];
-            if (layout.State != 0 && TryRead(handle, layout.State, state) && BitConverter.ToUInt64(state, 0) == identity.Classes.World &&
-                TryRead(handle, layout.State + StateFlagsOffset, flags))
-            {
-                playerForce = state[StatePlayerForceOffset];
-                demoFlag = (BitConverter.ToUInt32(flags) & DemoPlayFlag) != 0;
-                int year = BitConverter.ToUInt16(state, StateYearOffset), month = state[StateYearOffset + 2], day = state[StateYearOffset + 3];
-                if (year is > 100 and < 400 && month is >= 1 and <= 12 && day is >= 1 and <= 31) date = (year, month, day);
-                hour = state[StateHourOffset];
-            }
+            var (playerForce, demoFlag, date, hour) = reader.State();
 
             var runtimeProfile = RuntimeRuleBuildProfile.Find(identity);
             var rules = identity.Verified || runtimeProfile is not null
@@ -1013,8 +876,8 @@ internal static partial class GameMemory
                 OriginalAbilityTableVerified = originalAbilityTable,
                 RuntimeRules = rules,
                 Cities = cities,
-                Counties = counties.ToArray(),
-                Officers = officers.ToArray(),
+                Counties = counties,
+                Officers = officers,
                 CastleByCity = castles,
                 TileOwners = owners,
                 TileCounties = tileCounties,
@@ -1025,19 +888,19 @@ internal static partial class GameMemory
                 MilitaryCaps = militaryCaps,
                 CorpsForce = corpsForce,
                 CorpsLeaders = corpsLeaders,
-                OfficerById = officers.GroupBy(o => o.Id).ToDictionary(g => g.Key, g => g.First()),
-                Units = units.ToArray(),
+                OfficerById = officerById,
+                Units = units,
                 PlayerForce = playerForce,
                 DemoFlag = demoFlag,
                 Date = date,
                 Hour = hour,
                 Pace = before is not { Date: not null, Hour: >= 0 } || date is null || hour < 0 ? GamePace.Unknown
                     : before.Date == date && before.Hour == hour ? GamePace.Paused : GamePace.Running,
-                Tribes = tribes,
-                Gates = gates.ToArray(),
-                Landmarks = landmarks.ToArray(),
-                Facilities = facilities.ToArray(),
-                Items = items.ToArray(),
+                Tribes = cities.Where(c => c.CityId > 0 && c.IsTribe).ToArray(),
+                Gates = gates,
+                Landmarks = landmarks,
+                Facilities = facilities,
+                Items = items,
                 Personalities = personalities.ToArray(),
                 Play = play,
                 DlcOfficers = dlcOfficers
@@ -1439,16 +1302,22 @@ internal static partial class GameMemory
     internal static bool IsPlaceholder(string name) =>
         name.Length == 0 || name == "정책" || System.Text.RegularExpressions.Regex.IsMatch(name, @"^(개성|전법|전)\d+$");
 
-    internal static string ReadName(byte[] data, int offset, int maxChars)
+    internal static string ReadName(byte[] data, int offset, int maxChars) => NameSpan(data, offset, maxChars).ToString();
+
+    // Windows game records contain UTF-16 code units. Ignore an incomplete trailing unit.
+    private static ReadOnlySpan<char> NameSpan(ReadOnlySpan<byte> data, int offset, int maxChars)
     {
-        var name = new System.Text.StringBuilder();
-        for (int i = 0; i < maxChars && offset + i * 2 + 1 < data.Length; i++)
-        {
-            char c = (char)BitConverter.ToUInt16(data, offset + i * 2);
-            if (c == '\0') break;
-            name.Append(c);
-        }
-        return name.ToString();
+        if (offset >= data.Length || maxChars <= 0) return [];
+        var chars = MemoryMarshal.Cast<byte, char>(data[offset..]);
+        chars = chars[..Math.Min(chars.Length, maxChars)];
+        int end = chars.IndexOf('\0');
+        return end < 0 ? chars : chars[..end];
+    }
+
+    private static bool IsNamedItem(ReadOnlySpan<byte> data)
+    {
+        var name = NameSpan(data, ItemFields.NameOffset, ItemFields.NameChars);
+        return !name.IsEmpty && !name.SequenceEqual("아이템");
     }
 
     // The fields that say which object a record is (a city's ID, a unit's kind and commander, ...).
@@ -1604,13 +1473,11 @@ internal static partial class GameMemory
             throw new InvalidOperationException(L.Errors.CityMismatch);
     }
 
-    private static void RequireVtable(byte[] record, ulong vtable, string what)
+    private static void RequireVtable(ReadOnlySpan<byte> record, ulong vtable, string what)
     {
-        if (vtable == 0 || BitConverter.ToUInt64(record, 0) != vtable)
+        if (vtable == 0 || BinaryPrimitives.ReadUInt64LittleEndian(record) != vtable)
             throw new InvalidOperationException(L.Errors.KindMismatch(what));
     }
-
-    private static byte[] Slice(byte[] all, int index, int stride) => all.AsSpan(index * stride, stride).ToArray();
 
     private static bool IsReadable(uint protection)
     {

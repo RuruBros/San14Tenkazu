@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.Runtime.CompilerServices;
 using W = System.Windows;
 using WM = System.Windows.Media;
 using WMI = System.Windows.Media.Imaging;
@@ -172,15 +173,17 @@ internal sealed partial class MapSurface
     }
 
     // An image as a brush at an opacity. Drawn with it, a shadow needs no layer of its own as with PushOpacity.
-    private static readonly Dictionary<(WMI.BitmapSource Image, double Opacity), WM.ImageBrush> fadedImages = [];
+    // An ImageBrush refers back to its image. Retire both together when the art is replaced.
+    private static readonly ConditionalWeakTable<WMI.BitmapSource, Dictionary<double, WM.ImageBrush>> fadedImages = new();
 
     private static WM.ImageBrush Faded(WMI.BitmapSource image, double opacity)
     {
-        if (fadedImages.TryGetValue((image, opacity), out WM.ImageBrush? brush)) return brush;
+        var brushes = fadedImages.GetOrCreateValue(image);
+        if (brushes.TryGetValue(opacity, out WM.ImageBrush? brush)) return brush;
         brush = new WM.ImageBrush(image) { Opacity = opacity };
         WM.RenderOptions.SetBitmapScalingMode(brush, WM.BitmapScalingMode.HighQuality);
         brush.Freeze();
-        return fadedImages[(image, opacity)] = brush;
+        return brushes[opacity] = brush;
     }
 
     private static WM.Color ToWpf(System.Drawing.Color c) => WM.Color.FromArgb(c.A, c.R, c.G, c.B);
@@ -204,25 +207,20 @@ internal sealed partial class MapSurface
         internal static readonly Dictionary<(WM.Brush Brush, double Width, bool Round), WM.Pen> Pens = [];
     }
 
-    private static WM.Pen RoundLine(WM.Brush brush, double width)
-    {
-        if (DrawingResources.Pens.TryGetValue((brush, width, true), out WM.Pen? cached)) return cached;
-        var pen = new WM.Pen(brush, width) { LineJoin = WM.PenLineJoin.Round };
-        pen.Freeze();
-        if (DrawingResources.Pens.Count < 4096) DrawingResources.Pens[(brush, width, true)] = pen;
-        return pen;
-    }
+    private static WM.Pen RoundLine(WM.Brush brush, double width) => Line(brush, width, round: true);
 
     private static WM.Pen[] Glow(System.Drawing.Color c, double strength) =>
         [RoundLine(Solid((byte)(34 * strength), c.R, c.G, c.B), 13), RoundLine(Solid((byte)(56 * strength), c.R, c.G, c.B), 9),
             RoundLine(Solid((byte)(90 * strength), c.R, c.G, c.B), 5.5), RoundLine(Solid((byte)(150 * strength), c.R, c.G, c.B), 2.5)];
 
-    private static WM.Pen Line(WM.Brush brush, double width)
+    private static WM.Pen Line(WM.Brush brush, double width, bool round = false)
     {
-        if (DrawingResources.Pens.TryGetValue((brush, width, false), out WM.Pen? cached)) return cached;
+        var key = (brush, width, round);
+        if (DrawingResources.Pens.TryGetValue(key, out WM.Pen? cached)) return cached;
         var pen = new WM.Pen(brush, width);
+        if (round) pen.LineJoin = WM.PenLineJoin.Round;
         pen.Freeze();
-        if (DrawingResources.Pens.Count < 4096) DrawingResources.Pens[(brush, width, false)] = pen;
+        if (DrawingResources.Pens.Count < 4096) DrawingResources.Pens[key] = pen;
         return pen;
     }
 }

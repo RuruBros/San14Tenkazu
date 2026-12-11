@@ -105,20 +105,23 @@ internal sealed class FaceLibrary
         if (face >= CustomFaceBase)
             return CustomFace(CustomFacePath('M', face), new RectangleF(0, 0, 636f / 1024f, 900f / 1024f)) ?? Icon(face);
         string prefix = SpritePrefix(face);
-        Bitmap?[] layers = new[] { "a", "b", "c" }.Select(layer => Sprite($"{prefix}_{layer}")).ToArray();
+        Bitmap? portrait = null;
         try
         {
-            Bitmap? first = layers.FirstOrDefault(l => l is not null);
-            if (first is null) return Icon(face);
-            var portrait = new Bitmap(first.Width, first.Height, PixelFormat.Format32bppArgb);
-            using Graphics g = Graphics.FromImage(portrait);
-            foreach (Bitmap? layer in layers)
-                if (layer is not null) g.DrawImage(layer, new Rectangle(0, 0, portrait.Width, portrait.Height));
-            return portrait;
+            foreach (char suffix in "abc")
+            {
+                using Bitmap? layer = Sprite($"{prefix}_{suffix}");
+                if (layer is null) continue;
+                portrait ??= new Bitmap(layer.Width, layer.Height, PixelFormat.Format32bppArgb);
+                using Graphics g = Graphics.FromImage(portrait);
+                g.DrawImage(layer, new Rectangle(0, 0, portrait.Width, portrait.Height));
+            }
+            return portrait ?? Icon(face);
         }
-        finally
+        catch
         {
-            foreach (Bitmap? layer in layers) layer?.Dispose();
+            portrait?.Dispose();
+            throw;
         }
     }
 
@@ -138,9 +141,9 @@ internal sealed class FaceLibrary
     }
 
     // Decoded texture region, BGRA with a stride of Width * 4.
-    private readonly record struct Pixels(byte[] Data, int Width, int Height);
+    internal readonly record struct Pixels(byte[] Data, int Width, int Height);
 
-    private Pixels? SpritePixels(string name)
+    internal Pixels? SpritePixels(string name)
     {
         if (!sprites.TryGetValue(name, out SpriteRef? sprite)) return null;
         try
@@ -185,14 +188,22 @@ internal sealed class FaceLibrary
     internal static Bitmap ToBitmap(byte[] pixels, int width, int height)
     {
         var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        BitmapData locked = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         try
         {
-            for (int y = 0; y < height; y++)
-                Marshal.Copy(pixels, y * width * 4, locked.Scan0 + y * locked.Stride, width * 4);
+            BitmapData locked = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                for (int y = 0; y < height; y++)
+                    Marshal.Copy(pixels, y * width * 4, locked.Scan0 + y * locked.Stride, width * 4);
+            }
+            finally { bitmap.UnlockBits(locked); }
+            return bitmap;
         }
-        finally { bitmap.UnlockBits(locked); }
-        return bitmap;
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
     }
 
     // Area average over the top square, weighted by alpha so transparent edges do not darken.
@@ -230,20 +241,21 @@ internal sealed class FaceLibrary
         (int format, int width, int height, int start) = (textures[texture].Format, textures[texture].Width, textures[texture].Height, textures[texture].DataOffset);
         bool bc1 = format is 0x06 or 0x59;
         if (!bc1 && format is not (0x08 or 0x5B)) return null;
-        int level0 = (width + 3) / 4 * ((height + 3) / 4) * (bc1 ? 8 : 16);
-        if (start + level0 > g1t.Length) return null;
+        if (width <= 0 || height <= 0) return null;
+        long level0 = ((width + 3L) / 4) * ((height + 3L) / 4) * (bc1 ? 8 : 16);
+        if (level0 > textures[texture].DataEnd - start) return null;
 
         int x0 = (int)Math.Round(uv.Left * width), y0 = (int)Math.Round(uv.Top * height);
         int x1 = (int)Math.Round(uv.Right * width), y1 = (int)Math.Round(uv.Bottom * height);
         x0 = Math.Clamp(x0, 0, width - 1); x1 = Math.Clamp(x1, x0 + 1, width);
         y0 = Math.Clamp(y0, 0, height - 1); y1 = Math.Clamp(y1, y0 + 1, height);
-        return DecodeBlocks(g1t.AsSpan(start, level0), width, new Rectangle(x0, y0, x1 - x0, y1 - y0), bc1);
+        return DecodeBlocks(g1t.AsSpan(start, (int)level0), width, new Rectangle(x0, y0, x1 - x0, y1 - y0), bc1);
     }
 
     private static Pixels DecodeBlocks(ReadOnlySpan<byte> data, int width, Rectangle crop, bool bc1)
     {
-        int stride = crop.Width * 4;
-        var pixels = new byte[stride * crop.Height];
+        int stride = checked(crop.Width * 4);
+        var pixels = new byte[checked(stride * crop.Height)];
         Span<uint> block = stackalloc uint[16];
         int blocksPerRow = (width + 3) / 4, blockSize = bc1 ? 8 : 16;
         for (int by = crop.Top / 4; by <= (crop.Bottom - 1) / 4; by++)

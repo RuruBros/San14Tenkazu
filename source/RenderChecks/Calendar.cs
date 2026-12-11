@@ -69,7 +69,7 @@ internal static partial class RenderChecks
             Record("upper-bound-is-editable", dialog.Target == new GameCalendarDate(351, 12, 30) && dialog.ApplyButton.IsEnabled);
             dialog.YearBox.Text = "101"; dialog.MonthBox.Text = "1"; dialog.DayBox.Text = "1";
             Record("lower-bound-is-editable", dialog.Target == new GameCalendarDate(101, 1, 1) && dialog.ApplyButton.IsEnabled);
-            Record("calendar-icon-renders", GameSkin.Icon(Icons.Calendar) is { Width: > 0 });
+            Record("calendar-icon-renders", CardSkin.Icon(Icons.Calendar, Theme.Ink) is { PixelWidth: > 0, IsFrozen: true });
         }
         finally { dialog.Close(); }
 

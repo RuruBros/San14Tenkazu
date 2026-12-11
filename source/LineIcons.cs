@@ -1,5 +1,3 @@
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using WM = System.Windows.Media;
 using WMI = System.Windows.Media.Imaging;
 
@@ -46,7 +44,7 @@ internal static class LineIcons
     private const int Size = 48;   // pixels; buttons draw them smaller with smooth scaling
 
     // A white icon on clear, or null for an unknown name.
-    internal static Bitmap? Render(string name)
+    internal static FaceLibrary.Pixels? Render(string name)
     {
         if (!Paths.TryGetValue(name, out string[]? paths)) return null;
         var visual = new WM.DrawingVisual();
@@ -59,11 +57,8 @@ internal static class LineIcons
         var target = new WMI.RenderTargetBitmap(Size, Size, 96, 96, WM.PixelFormats.Pbgra32);
         target.Render(visual);
         var pixels = new byte[Size * Size * 4];
-        target.CopyPixels(pixels, Size * 4, 0);
-        var bitmap = new Bitmap(Size, Size, PixelFormat.Format32bppPArgb);
-        BitmapData data = bitmap.LockBits(new Rectangle(0, 0, Size, Size), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-        try { Marshal.Copy(pixels, 0, data.Scan0, pixels.Length); }
-        finally { bitmap.UnlockBits(data); }
-        return bitmap;
+        var straight = new WMI.FormatConvertedBitmap(target, WM.PixelFormats.Bgra32, null, 0);
+        straight.CopyPixels(pixels, Size * 4, 0);
+        return new(pixels, Size, Size);
     }
 }

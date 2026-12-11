@@ -5,6 +5,50 @@ namespace San14Tenkazu.Tests;
 
 public sealed class KtglArchiveTests
 {
+    [Theory]
+    [InlineData(0, 0, 0)]
+    [InlineData(-4, 0, 0)]
+    [InlineData(long.MaxValue, 0, 0)]
+    [InlineData(0x38, 1, 0)]
+    [InlineData(0x40, 1L << 32, 0)]
+    [InlineData(0x40, 0, int.MaxValue)]
+    public void IndexRejectsNonAdvancingOrOverlappingEntries(long length, long dataSize, int links)
+    {
+        byte[] index = new byte[0x60];
+        "_DRK0000"u8.CopyTo(index);
+        BinaryPrimitives.WriteInt32LittleEndian(index.AsSpan(8), 0x20);
+        "IDRK0000"u8.CopyTo(index.AsSpan(0x20));
+        BinaryPrimitives.WriteInt64LittleEndian(index.AsSpan(0x28), length);
+        BinaryPrimitives.WriteInt64LittleEndian(index.AsSpan(0x30), dataSize);
+        BinaryPrimitives.WriteInt32LittleEndian(index.AsSpan(0x54), links);
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            File.WriteAllBytes(Path.Combine(directory.FullName, "test.rdb"), index);
+            Assert.Throws<InvalidDataException>(() => KtglArchive.ReadIndex(directory.FullName, "test"));
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public void TextureHeadersAreBoundedByTheirTableAndAdjacentEntries()
+    {
+        byte[] data = new byte[0x48];
+        "GT1G"u8.CopyTo(data);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x0C), 0x20);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x10), 2);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x20), 8);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x24), 24);
+        var textures = KtglArchive.G1tTextures(data);
+        Assert.Equal((0x30, 0x38), (textures[0].DataOffset, textures[0].DataEnd));
+        Assert.Equal((0x40, 0x48), (textures[1].DataOffset, textures[1].DataEnd));
+        data[0x2F] = 0x10;
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x30), 0x14);
+        Assert.Throws<InvalidDataException>(() => KtglArchive.G1tTextures(data));
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(0x10), int.MaxValue);
+        Assert.Throws<InvalidDataException>(() => KtglArchive.G1tTextures(data));
+    }
+
     [Fact]
     public void ReadsRawResourceWithLinksExtraHeaderAndEntryOffset()
     {

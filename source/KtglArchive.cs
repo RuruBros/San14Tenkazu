@@ -27,25 +27,34 @@ internal static class KtglArchive
     internal static List<Entry> ReadIndex(string dataDirectory, string archive)
     {
         byte[] rdb = File.ReadAllBytes(Path.Combine(dataDirectory, archive + ".rdb"));
-        if (Encoding.ASCII.GetString(rdb, 0, 8) != "_DRK0000") throw new InvalidDataException(L.Errors.RdbFormat(archive));
+        if (rdb.Length < 12 || !rdb.AsSpan(0, 8).SequenceEqual("_DRK0000"u8)) throw new InvalidDataException(L.Errors.RdbFormat(archive));
         var entries = new List<Entry>();
         long pos = BinaryPrimitives.ReadUInt32LittleEndian(rdb.AsSpan(8));
-        while (pos + 0x38 <= rdb.Length && Encoding.ASCII.GetString(rdb, (int)pos, 8) == "IDRK0000")
+        while (pos + 0x38 <= rdb.Length && rdb.AsSpan((int)pos, 8).SequenceEqual("IDRK0000"u8))
         {
             var span = rdb.AsSpan((int)pos);
             long entrySize = BinaryPrimitives.ReadInt64LittleEndian(span[8..]);
-            int dataSize = (int)BinaryPrimitives.ReadInt64LittleEndian(span[0x10..]);
-            int extraSize = BinaryPrimitives.ReadInt32LittleEndian(span[0x20..]);
+            if (entrySize < 0x38 || entrySize > span.Length) throw new InvalidDataException(L.Errors.RdbFormat(archive));
+            int at = PayloadStart(span, (int)entrySize);
+            long dataSize = BinaryPrimitives.ReadInt64LittleEndian(span[0x10..]);
+            if (dataSize < 0 || dataSize > entrySize - at) throw new InvalidDataException(L.Errors.RdbFormat(archive));
             uint ktid = BinaryPrimitives.ReadUInt32LittleEndian(span[0x24..]);
             uint type = BinaryPrimitives.ReadUInt32LittleEndian(span[0x28..]);
-            int links = BinaryPrimitives.ReadInt32LittleEndian(span[0x34..]);
-            int at = 0x38 + links * 12 + extraSize;
-            string location = Encoding.ASCII.GetString(span.Slice(at, dataSize)).TrimEnd('\0');
+            string location = Encoding.ASCII.GetString(span.Slice(at, (int)dataSize)).TrimEnd('\0');
             if (TryParseLocation(archive, location, out string bin, out long offset, out int size))
                 entries.Add(new Entry(type, ktid, bin, offset, size));
             pos = (pos + entrySize + 3) & ~3L;
         }
         return entries;
+    }
+
+    private static int PayloadStart(ReadOnlySpan<byte> header, int size)
+    {
+        int extraSize = BinaryPrimitives.ReadInt32LittleEndian(header[0x20..]);
+        int links = BinaryPrimitives.ReadInt32LittleEndian(header[0x34..]);
+        long start = 0x38 + links * 12L + extraSize;
+        if (links < 0 || extraSize < 0 || start > size) throw new InvalidDataException(L.Errors.ResourceFormat);
+        return (int)start;
     }
 
     // "offset@size#binIndex&sub" (hex) -> NAME.rdb.bin{index}{_sub}
@@ -124,12 +133,9 @@ internal static class KtglArchive
         if (!header[..8].SequenceEqual("IDRK0000"u8)) throw new InvalidDataException(L.Errors.ResourceFormat);
         int dataSize = checked((int)BinaryPrimitives.ReadInt64LittleEndian(header[0x10..]));
         int fileSize = checked((int)BinaryPrimitives.ReadInt64LittleEndian(header[0x18..]));
-        int extraSize = BinaryPrimitives.ReadInt32LittleEndian(header[0x20..]);
         uint flags = BinaryPrimitives.ReadUInt32LittleEndian(header[0x2C..]);
-        int links = BinaryPrimitives.ReadInt32LittleEndian(header[0x34..]);
-        int start = checked(0x38 + links * 12 + extraSize);
-        if (dataSize < 0 || fileSize < 0 || links < 0 || extraSize < 0 || start > size)
-            throw new InvalidDataException(L.Errors.ResourceFormat);
+        int start = PayloadStart(header, size);
+        if (dataSize < 0 || fileSize < 0) throw new InvalidDataException(L.Errors.ResourceFormat);
         long end = Math.Min(checked(offset + start + dataSize), entryEnd);
         stream.Seek(offset + start, SeekOrigin.Begin);
         bool compressed = (flags & FlagZlib) != 0;
@@ -184,8 +190,8 @@ internal static class KtglArchive
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
-        public override long Length => length;
-        public override long Position { get => length - remaining; set => throw new NotSupportedException(); }
+        public override long Length { get; } = length;
+        public override long Position { get => Length - remaining; set => throw new NotSupportedException(); }
         public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
         public override int Read(Span<byte> buffer)
         {
@@ -211,14 +217,21 @@ internal static class KtglArchive
         if (g1t.Length < 0x20 || !g1t[..4].SequenceEqual("GT1G"u8)) return [];
         int headerSize = BinaryPrimitives.ReadInt32LittleEndian(g1t[0x0C..]);
         int count = BinaryPrimitives.ReadInt32LittleEndian(g1t[0x10..]);
-        var headers = new int[count];
-        for (int i = 0; i < count; i++) headers[i] = headerSize + BinaryPrimitives.ReadInt32LittleEndian(g1t[(headerSize + i * 4)..]);
+        if ((uint)headerSize > g1t.Length || (uint)count > (g1t.Length - headerSize) / 4)
+            throw new InvalidDataException(L.Errors.ResourceFormat);
+        if (count == 0) return [];
+        ReadOnlySpan<byte> offsets = g1t[headerSize..];
+        int header = TextureHeader(offsets, 0, headerSize);
         var textures = new G1tTexture[count];
         for (int i = 0; i < count; i++)
         {
-            int header = headers[i];
-            int extended = (g1t[header + 7] & 0xF0) != 0 ? BinaryPrimitives.ReadInt32LittleEndian(g1t[(header + 8)..]) : 0;
+            int end = i + 1 < count ? TextureHeader(offsets, i + 1, headerSize) : g1t.Length;
+            if (end - header < 8) throw new InvalidDataException(L.Errors.ResourceFormat);
+            bool hasExtension = (g1t[header + 7] & 0xF0) != 0;
+            if (hasExtension && end - header < 12) throw new InvalidDataException(L.Errors.ResourceFormat);
+            int extended = hasExtension ? BinaryPrimitives.ReadInt32LittleEndian(g1t[(header + 8)..]) : 0;
             if (extended is < 0 or > 0x100) extended = 0;
+            if (extended > end - header - 8) throw new InvalidDataException(L.Errors.ResourceFormat);
             int width = 1 << (g1t[header + 2] & 0xF), height = 1 << (g1t[header + 2] >> 4);
             // Sizes that are not powers of two (the 2049x2049 field maps) sit in the extended header.
             if (extended >= 0x14 && g1t[header + 2] == 0)
@@ -227,9 +240,17 @@ internal static class KtglArchive
                 height = BinaryPrimitives.ReadInt32LittleEndian(g1t[(header + 8 + 0x10)..]);
             }
             textures[i] = new G1tTexture(g1t[header + 1], width, height, header + 8 + extended,
-                Math.Max(1, g1t[header] >> 4), i + 1 < count ? headers[i + 1] : g1t.Length);
+                Math.Max(1, g1t[header] >> 4), end);
+            header = end;
         }
         return textures;
+    }
+
+    private static int TextureHeader(ReadOnlySpan<byte> offsets, int index, int headerSize)
+    {
+        int offset = BinaryPrimitives.ReadInt32LittleEndian(offsets[(index * 4)..]);
+        if (offset < 0 || offset > offsets.Length - 8) throw new InvalidDataException(L.Errors.ResourceFormat);
+        return headerSize + offset;
     }
 }
 

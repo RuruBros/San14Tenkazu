@@ -91,13 +91,13 @@ internal sealed partial class EditorWindow
         map.HideEditors();
         FillLists();
         demoNoticed = false;
-        if (!await DisconnectAsync(null) && game is not null) liveTimer.Start();
+        if (!await DisconnectAsync(null) && !connectionClosed && game is not null) liveTimer.Start();
         AutomaticNotice(session.WaitingMessage);
     }
 
     private async Task ConnectAsync()
     {
-        if (busy || automaticGameChecking && !automaticGameConnecting) return;
+        if (connectionClosed || busy || automaticGameChecking && !automaticGameConnecting) return;
         if (!ConfirmDiscard()) return;
         connectionWaitingForSession = false;
         sessionDataUnavailable = false;
@@ -143,6 +143,7 @@ internal sealed partial class EditorWindow
             forceEditor.SetNames(countryNames, catalog);
             if (catalog.Personalities.Length == 0 || catalog.Tactics.Length == 0) AddLog(L.Connection.NoNameLists);
             var ranges = await Task.Run(() => EditorRangeEvidence.AtConnection(executable), token);
+            token.ThrowIfCancellationRequested();
             cityEditor.RangeEvidence = ranges.City;
             formationEditor.RangeEvidence = ranges.Formation;
             personalityEditor.RangeEvidence = ranges.Personality;
@@ -163,6 +164,7 @@ internal sealed partial class EditorWindow
             FillLists();
             TrustBuild(identity, found, data);
             if (aiView is not null) await aiView.RereadAsync();
+            if (connectionClosed) return;
             liveTimer.Start();
             status.Text = identity.DataProfile is not null ? (writesAllowed ? L.Connection.ProfileEditing : L.Connection.ProfileReadOnly) : writesAllowed ? L.Connection.Ready
                 : L.Connection.ReadyReadOnly;
@@ -199,10 +201,11 @@ internal sealed partial class EditorWindow
             SetBusy(false, scanning: false);
         }
         // The game builds its AI trees anew from its file when it starts: the numbers kept go in again.
-        if (game is not null && !layoutRecovering) await ReapplyAiAsync();
-        if (game is not null && !layoutRecovering) await ReapplyRuntimeRulesAsync(retry: true);
-        if (game is not null && !layoutRecovering) await ReapplyEnvironmentAsync(retry: true);
-        if (game is not null && !layoutRecovering) { ruleTimer.Start(); await PollRulesAsync(); }
+        bool Connected() => !connectionClosed && game is not null && !layoutRecovering;
+        if (Connected()) await ReapplyAiAsync();
+        if (Connected()) await ReapplyRuntimeRulesAsync(retry: true);
+        if (Connected()) await ReapplyEnvironmentAsync(retry: true);
+        if (Connected()) { ruleTimer.Start(); await PollRulesAsync(); }
     }
 
     private async Task ReloadAsync()
@@ -328,6 +331,7 @@ internal sealed partial class EditorWindow
             history.Clear();
             historyAt = -1;
             game = null;
+            aiRetry.Stop();
             liveRefreshDeferred = false;
             if (runtimeRulesWindow is { } rulesWindow)
             {

@@ -69,7 +69,7 @@ internal sealed partial class EditorWindow
     private FaceLibrary? faces;
     private bool faceLoading;
     private readonly Dictionary<int, IconCache.Icon> faceIcons = [];
-    private CancellationTokenSource? iconLoad, portraitLoad;
+    private CancellationTokenSource? iconLoad;
     private Task? iconTask;
     private int iconSize;
     private bool iconCacheDirty;
@@ -141,7 +141,7 @@ internal sealed partial class EditorWindow
             box.Box.TextChanged += (_, _) =>
             {
                 listDirty[(int)kind] = true;
-                if (lists.Tab != (int)kind) return;
+                if (connectionClosed || lists.Tab != (int)kind) return;
                 searchTimer.Stop(); searchTimer.Start();
             };
 
@@ -537,7 +537,7 @@ internal sealed partial class EditorWindow
     // Indexes the game's portrait resources in the background (read-only, cached per game version).
     private void StartFaceLibrary(string? exePath)
     {
-        if (faces is not null || faceLoading) return;
+        if (connectionClosed || faces is not null || faceLoading) return;
         string? directory = FaceLibrary.FindGameDirectory(exePath);
         if (directory is null) return;
         faceLoading = true;
@@ -549,6 +549,7 @@ internal sealed partial class EditorWindow
         }).ContinueWith(task => Dispatcher.InvokeAsync(() =>
         {
             faceLoading = false;
+            if (connectionClosed) return;
             if (task.IsCompletedSuccessfully)
             {
                 faces = task.Result.Library;
@@ -568,12 +569,31 @@ internal sealed partial class EditorWindow
         }));
     }
 
+    private void StopFaceLoading()
+    {
+        iconTimer.Stop();
+        CancelIconLoad();
+        portraitLoad = null;
+        decodedIcons.Clear();
+    }
+
+    private void CancelIconLoad()
+    {
+        if (iconLoad is not { } cancel) return;
+        iconLoad = null;
+        cancel.Cancel();
+        // Parallel.ForEach may still be registering its cancellation callback.
+        if (iconTask is { IsCompleted: false } running)
+            _ = running.ContinueWith(_ => cancel.Dispose(), TaskScheduler.Default);
+        else cancel.Dispose();
+    }
+
     // Portraits for the tables and the unit tokens. Icons prepared on an earlier run are read at start-up; missing
     // ones are decoded on a few background threads (the rest of the CPU is left for the game) and saved.
     private void LoadOfficerIcons()
     {
-        iconLoad?.Cancel();
-        if (faces is null || snapshot is null) return;
+        CancelIconLoad();
+        if (connectionClosed || faces is null || snapshot is null) return;
         map.RefreshFaces();
         // Listed officers first, then every other officer in the game, so later lists are ready at once.
         List<int> needed = officerTable.Rows.Select(r => r.Cells[0]).OfType<int>()
@@ -583,13 +603,18 @@ internal sealed partial class EditorWindow
         var cancel = iconLoad = new CancellationTokenSource();
         FaceLibrary library = faces;
         int size = iconSize;
+        var queue = decodedIcons;
         var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 6), CancellationToken = cancel.Token };
         iconTask = Task.Run(() =>
         {
             try
             {
                 Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(needed, System.Collections.Concurrent.EnumerablePartitionerOptions.NoBuffering), options,
-                    face => decodedIcons.Enqueue((face, new IconCache.Icon(library.IconPixels(face, size), size))));
+                    face =>
+                    {
+                        var icon = new IconCache.Icon(library.IconPixels(face, size), size);
+                        if (!options.CancellationToken.IsCancellationRequested) queue.Enqueue((face, icon));
+                    });
             }
             catch (OperationCanceledException) { }
         });
@@ -610,8 +635,12 @@ internal sealed partial class EditorWindow
             map.RefreshFaces();
             return;
         }
-        if (iconTask is { IsCompleted: false }) return;
+        if (iconTask is { IsCompleted: false } || !decodedIcons.IsEmpty) return;
         iconTimer.Stop();
+        if (iconTask?.Exception is { } error) AddLog(L.Lists.PortraitsFailed(error.GetBaseException().Message));
+        iconLoad?.Dispose();
+        iconLoad = null;
+        iconTask = null;
         if (iconCacheDirty && faces is not null)
         {
             iconCacheDirty = false;

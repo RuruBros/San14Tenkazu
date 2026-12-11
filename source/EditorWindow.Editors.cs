@@ -15,6 +15,7 @@ internal sealed partial class EditorWindow
     private int historyAt = -1;
     private bool navigatingHistory;
     private int portraitFace = -1;
+    private Task<WMI.BitmapSource?>? portraitLoad;
 
     private EditorCard[] Editors => [forceEditor, cityEditor, gateEditor, facilityEditor, officerEditor, unitEditor, personalityEditor, itemEditor, formationEditor, tacticEditor, policyEditor, policyEffectEditor, officeEditor, rankEditor, doctrineEditor];
 
@@ -321,6 +322,7 @@ internal sealed partial class EditorWindow
                 officerEditor.Follow(officer, Standing(data, officer));
                 officerEditor.FollowRevival(data, officer);
                 officerEditor.FollowStatusChange(data, officer);
+                LoadPortrait();
                 break;
             case PersonalityEditorCard when data.Personalities.Any(p => p.Index == personalityEditor.Personality):
                 personalityEditor.Follow(PersonalityView(data, personalityEditor.Personality));
@@ -610,21 +612,25 @@ internal sealed partial class EditorWindow
     // The officer card's full portrait, read in the background.
     private void LoadPortrait()
     {
+        // A card opened before indexing finishes must still load when StartFaceLibrary completes.
+        if (connectionClosed || faces is not { } library) return;
         int face = snapshot?.OfficerById.GetValueOrDefault(officerEditor.OfficerId)?.Face ?? -1;
         if (face == portraitFace) return;
         portraitFace = face;
-        portraitLoad?.Cancel();
+        portraitLoad = null;
         officerEditor.SetPortrait(null);
-        if (faces is null || face < 0) return;
-        var cancel = portraitLoad = new CancellationTokenSource();
-        FaceLibrary library = faces;
-        Task.Run(() =>
+        if (face < 0) return;
+        portraitLoad = Task.Run(() =>
         {
             using Bitmap? portrait = library.Portrait(face);
             return portrait is null ? null : ImageOf(portrait);
-        }).ContinueWith(task => Dispatcher.InvokeAsync(() =>
+        });
+        portraitLoad.ContinueWith(task => Dispatcher.InvokeAsync(() =>
         {
-            if (!cancel.IsCancellationRequested && portraitFace == face && task.IsCompletedSuccessfully) officerEditor.SetPortrait(task.Result);
+            if (portraitLoad != task) return;
+            portraitLoad = null;
+            if (task.IsCompletedSuccessfully) officerEditor.SetPortrait(task.Result);
+            else if (task.Exception is { } error) AddLog(L.Lists.PortraitsFailed(error.GetBaseException().Message));
         }));
     }
 

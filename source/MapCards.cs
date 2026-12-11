@@ -56,15 +56,7 @@ internal static partial class CardSkin
         return box;
     }
 
-    // An icon (Icons) in a colour, as a WPF image; null until the game's art is loaded (for game icons).
-    private static readonly Dictionary<(string Name, int Ink), WMI.BitmapSource> tintedIcons = [];
-
-    internal static WMI.BitmapSource? Icon(string name, System.Drawing.Color ink)
-    {
-        if (tintedIcons.TryGetValue((name, ink.ToArgb()), out WMI.BitmapSource? known)) return known;
-        if (GameSkin.Icon(name) is not { } bitmap) return null;
-        return tintedIcons[(name, ink.ToArgb())] = MapArt.Tinted(MapArt.PixelsOf(bitmap), bitmap.Width, bitmap.Height, ink);
-    }
+    internal static WMI.BitmapSource? Icon(string name, System.Drawing.Color ink) => GameSkin.Icon(name, ink);
 
     // An icon in a card's corner, muted until the mouse is over it (the fallback text while the icon is not loaded).
     internal static W.FrameworkElement CornerMark(string icon, string fallbackText, string tip, Action run)

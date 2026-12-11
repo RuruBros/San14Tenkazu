@@ -109,6 +109,30 @@ internal sealed partial class EditorWindow : W.Window
         officeEditor = map.OfficeEditor;
         rankEditor = map.RankEditor;
         doctrineEditor = map.DoctrineEditor;
+        ConfigureWindow();
+        var bar = BuildToolbar();
+        WireToolbar();
+        BuildLists();
+        WireEditors();
+        WireMap();
+        BuildPage(bar);
+        WireFills();
+        WireSurrender();
+        WireGive();
+        WireIndependence();
+        WireGoTo();
+        WireAi();
+        WireRules();
+        WireWindowLifetime();
+
+        FillLists();
+        UpdateControls();
+        AddLog(L.Window.WelcomeCards);
+        AddLog(L.Window.WelcomeWrites);
+    }
+
+    private void ConfigureWindow()
+    {
         Title = AppTitle;
         // The exe's icon (app.ico), for the title bar and the taskbar.
         using (Stream? icon = typeof(EditorWindow).Assembly.GetManifestResourceStream("app.ico"))
@@ -126,7 +150,10 @@ internal sealed partial class EditorWindow : W.Window
         Width = Math.Min(1500, area.Width * 0.95);
         Height = Math.Min(950, area.Height * 0.95);
         WindowStartupLocation = W.WindowStartupLocation.CenterScreen;
+    }
 
+    private WC.Border BuildToolbar()
+    {
         // Connection tools stay left, editing/settings tools align right; status fills the space between them.
         var toolbar = new WC.DockPanel { LastChildFill = true };
         WC.StackPanel connection = Group(connectButton, reloadButton, calendarButton, cancelButton),
@@ -152,7 +179,11 @@ internal sealed partial class EditorWindow : W.Window
         toolbar.Children.Add(connection);
         toolbar.Children.Add(tools);
         toolbar.Children.Add(middle);
-        var bar = new WC.Border { Background = CardSkin.DarkWood, BorderBrush = CardSkin.Gold, BorderThickness = new W.Thickness(0, 0, 0, 2), Padding = new W.Thickness(8), Child = toolbar };
+        return new WC.Border { Background = CardSkin.DarkWood, BorderBrush = CardSkin.Gold, BorderThickness = new W.Thickness(0, 0, 0, 2), Padding = new W.Thickness(8), Child = toolbar };
+    }
+
+    private void WireToolbar()
+    {
         WC.ToolTipService.SetShowOnDisabled(undoButton, true);
         WC.ToolTipService.SetShowOnDisabled(playButton, true);
         connectButton.Click += async () => { automaticGameFailure = null; await ConnectAsync(); };
@@ -166,14 +197,21 @@ internal sealed partial class EditorWindow : W.Window
         map.PaneChanged += shown => { panelButton.Selected = shown; UpdateProgressLocation(); };
         map.ListsSelected += () => { RememberLists(); FillLists(); FocusSearch(); };
         undoButton.Click += async () => await UndoAsync();
+    }
 
-        BuildLists();
-        WireEditors();
+    private void WireMap()
+    {
         map.ForceClicked += force => _ = ToggleForceAsync(force);
         map.CitySelected += id => _ = OpenAsync(new CityTarget(id));
         map.GateSelected += id => _ = OpenAsync(new GateTarget(id));
         map.FacilitySelected += target => _ = OpenAsync(target);
         map.UnitSelected += (slot, commander) => _ = OpenUnitFromMapAsync(slot, commander);
+        map.FaceIcons = face => faceIcons.GetValueOrDefault(face);
+        cityEditor.Faces = gateEditor.Faces = forceEditor.Faces = map.FaceBrush;
+    }
+
+    private void BuildPage(WC.Border bar)
+    {
         // The log folds under the map, as wide as the window.
         var page = new WC.DockPanel();
         WC.DockPanel.SetDock(bar, WC.Dock.Top);
@@ -188,16 +226,10 @@ internal sealed partial class EditorWindow : W.Window
             if (e.Key == WI.Key.Escape && Escape()) e.Handled = true;
         };
         map.EscapePressed += () => Escape();
+    }
 
-        map.FaceIcons = face => faceIcons.GetValueOrDefault(face);
-        cityEditor.Faces = gateEditor.Faces = forceEditor.Faces = map.FaceBrush;
-        WireFills();
-        WireSurrender();
-        WireGive();
-        WireIndependence();
-        WireGoTo();
-        WireAi();
-        WireRules();
+    private void WireWindowLifetime()
+    {
         // Skipped while the map is zooming or panning: updating the lists would drop map frames.
         liveTimer.Tick += async (_, _) => await LiveRefreshAsync();
         map.ViewSettled += async () => { if (liveRefreshDeferred) await LiveRefreshAsync(); };
@@ -206,17 +238,27 @@ internal sealed partial class EditorWindow : W.Window
         automaticGameTimer.Tick += async (_, _) => await PollAutomaticGameAsync();
         ContentRendered += async (_, _) =>
         {
+            if (connectionClosed) return;
             StartFaceLibrary(null);
             automaticGameTimer.Start();
             await PollAutomaticGameAsync();
         };
-        Closed += (_, _) => { connectionClosed = true; liveRefreshDeferred = false; automaticGameTimer.Stop(); automaticGameCancellation.Cancel(); };
+        Closed += OnEditorClosed;
         Closing += OnEditorClosing;
+    }
 
-        FillLists();
-        UpdateControls();
-        AddLog(L.Window.WelcomeCards);
-        AddLog(L.Window.WelcomeWrites);
+    private void OnEditorClosed(object? sender, EventArgs e)
+    {
+        connectionClosed = true;
+        liveRefreshDeferred = false;
+        liveTimer.Stop();
+        searchTimer.Stop();
+        aiRetry.Stop();
+        automaticGameTimer.Stop();
+        automaticGameCancellation.Cancel();
+        automaticGameCancellation.Dispose();
+        scanCancellation?.Cancel();
+        StopFaceLoading();
     }
 
     // A tool on the toolbar: its icon alone, its name and what it does in the tooltip.

@@ -40,10 +40,15 @@ internal static partial class RenderChecks
             Console.WriteLine($"{(pass == 0 ? "CPU" : "GPU")} 200 variants {watch.Elapsed.TotalMilliseconds:F3} ms; {GC.GetAllocatedBytesForCurrentThread() - bytes} bytes");
         }
         string directory = FaceLibrary.FindGameDirectory(null) ?? throw new InvalidOperationException("Actual game art unavailable");
-        MapArt.Load(FaceLibrary.Load(directory));
+        var art = FaceLibrary.Load(directory);
+        var calendar = CardSkin.Icon(Icons.Calendar, colour);
+        Require(calendar is { IsFrozen: true } && ReferenceEquals(calendar, CardSkin.Icon(Icons.Calendar, colour)), "Line icon cache missed");
+        GameSkin.Load(art);
+        var refreshed = CardSkin.Icon(Icons.Calendar, colour);
+        Require(refreshed is { IsFrozen: true } && !ReferenceEquals(calendar, refreshed), "Icon cache outlived its library");
+        Require(CardSkin.Icon(Icons.City, colour) is { IsFrozen: true }, "Game icon missing after library load");
+        MapArt.Load(art);
         string[] names = (string[])typeof(MapArt).GetField("Names", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
-        object cpuCache = typeof(MapArt).GetField("tinted", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
-        int CpuCount() => (int)cpuCache.GetType().GetProperty("Count")!.GetValue(cpuCache)!;
         int checkedIcons = 0, worst = 0;
         foreach (string name in names.Distinct().Where(MapArt.Has))
         {
@@ -53,9 +58,9 @@ internal static partial class RenderChecks
                 WMI.BitmapSource size = MapArt.Get(name, System.Drawing.Color.FromArgb(17, 23, 29))!;
                 int w = size.PixelWidth, h = size.PixelHeight;
                 gpu.Resize(w, h, 96); var rect = new W.Rect(0, 0, w, h);
-                int before = CpuCount();
+                int before = MapArt.CachedTintCount;
                 gpu.Render(canvas => { canvas.Clear(WM.Colors.Transparent); Require(MapArt.Draw(canvas, name, tint, rect), "Loaded icon missing from GPU path"); }); Finish(gpu);
-                Require(CpuCount() == before, "GPU art created a CPU-coloured bitmap");
+                Require(MapArt.CachedTintCount == before, "GPU art created a CPU-coloured bitmap");
                 byte[] made = ReadPixels(gpu, w, h);
                 gpu.Render(canvas => { canvas.Clear(WM.Colors.Transparent); canvas.DrawImage(MapArt.Get(name, tint)!, rect); }); Finish(gpu);
                 byte[] reference = ReadPixels(gpu, w, h);

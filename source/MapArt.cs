@@ -1,6 +1,4 @@
 ﻿using System.Collections.Concurrent;
-using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using WM = System.Windows.Media;
 using WMI = System.Windows.Media.Imaging;
 
@@ -92,67 +90,49 @@ internal static class MapArt
          .. Enumerable.Range(1, 20).Select(FormationIcon).OfType<string>().Distinct(),
          .. Facilities.Values.SelectMany(f => new[] { f.Base, f.Outline }).OfType<string>()];
 
-    private static volatile Dictionary<string, (byte[] Pixels, int Width, int Height)> sprites = [];
-    private static readonly ConcurrentDictionary<(string Name, int Tint), WMI.BitmapSource> tinted = new();
-    private static readonly ConcurrentDictionary<string, WMI.BitmapSource> originals = new();
+    private sealed class SpriteSet
+    {
+        internal readonly Dictionary<string, FaceLibrary.Pixels> Sprites = [];
+        internal readonly ConcurrentDictionary<(string Name, int Tint), WMI.BitmapSource> Tints = new();
+        internal readonly ConcurrentDictionary<string, WMI.BitmapSource> Originals = new();
+    }
 
+    private static volatile SpriteSet current = new();
+    internal static int CachedTintCount => current.Tints.Count;
     internal static event Action? Changed;
 
-    // Called once the game's sprites are indexed; runs on a background thread.
+    // Publish pixels and both caches together. An in-flight draw can only populate its own set.
     internal static void Load(FaceLibrary art)
     {
-        var loaded = new Dictionary<string, (byte[], int, int)>();
-        foreach (string name in Names)
-        {
-            using Bitmap? sprite = art.Sprite(name);
-            if (sprite is not null) loaded[name] = (PixelsOf(sprite), sprite.Width, sprite.Height);
-        }
-        sprites = loaded;
-        tinted.Clear();
-        originals.Clear();
+        var loaded = new SpriteSet();
+        foreach (string name in Names.Distinct())
+            if (art.SpritePixels(name) is { } sprite) loaded.Sprites[name] = sprite;
+        current = loaded;
         Changed?.Invoke();
     }
 
-    internal static bool Has(string name) => sprites.ContainsKey(name);
+    internal static bool Has(string name) => current.Sprites.ContainsKey(name);
 
-    // The sprite multiplied by a colour: white parts take the colour, dark edges stay dark. Null when missing.
     internal static WMI.BitmapSource? Get(string name, Color tint)
     {
-        if (!sprites.TryGetValue(name, out var sprite)) return null;
-        return tinted.GetOrAdd((name, tint.ToArgb()), _ => Tinted(sprite.Pixels, sprite.Width, sprite.Height, tint));
+        var set = current;
+        if (!set.Sprites.TryGetValue(name, out var sprite)) return null;
+        return set.Tints.GetOrAdd((name, tint.ToArgb()), _ => Tinted(sprite.Data, sprite.Width, sprite.Height, tint));
     }
 
     internal static bool Draw(IMapCanvas canvas, string name, Color tint, System.Windows.Rect area)
     {
         if (canvas is IGpuMapCanvas gpu)
         {
-            if (!sprites.TryGetValue(name, out var sprite)) return false;
-            WMI.BitmapSource original = originals.GetOrAdd(name, _ =>
-            {
-                var image = WMI.BitmapSource.Create(sprite.Width, sprite.Height, 96, 96, WM.PixelFormats.Bgra32, null, sprite.Pixels, sprite.Width * 4);
-                image.Freeze();
-                return image;
-            });
+            var set = current;
+            if (!set.Sprites.TryGetValue(name, out var sprite)) return false;
+            WMI.BitmapSource original = set.Originals.GetOrAdd(name, _ => Image(sprite.Data, sprite.Width, sprite.Height));
             gpu.DrawTinted(original, tint, area);
             return true;
         }
         if (Get(name, tint) is not { } cpu) return false;
         canvas.DrawImage(cpu, area);
         return true;
-    }
-
-    // A bitmap's pixels as BGRA with a stride of width * 4.
-    internal static byte[] PixelsOf(Bitmap bitmap)
-    {
-        var pixels = new byte[bitmap.Width * bitmap.Height * 4];
-        BitmapData data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            for (int y = 0; y < bitmap.Height; y++)
-                Marshal.Copy(data.Scan0 + y * data.Stride, pixels, y * bitmap.Width * 4, bitmap.Width * 4);
-        }
-        finally { bitmap.UnlockBits(data); }
-        return pixels;
     }
 
     // BGRA pixels multiplied by a colour, as a frozen WPF image (the pixels given are left as they are).
@@ -165,6 +145,11 @@ internal static class MapArt
             pixels[i + 1] = (byte)(pixels[i + 1] * tint.G / 255);
             pixels[i + 2] = (byte)(pixels[i + 2] * tint.R / 255);
         }
+        return Image(pixels, width, height);
+    }
+
+    private static WMI.BitmapSource Image(byte[] pixels, int width, int height)
+    {
         var image = WMI.BitmapSource.Create(width, height, 96, 96, WM.PixelFormats.Bgra32, null, pixels, width * 4);
         image.Freeze();
         return image;

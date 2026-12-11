@@ -1,3 +1,5 @@
+using WMI = System.Windows.Media.Imaging;
+
 namespace San14Tenkazu;
 
 // The colours of the editor's buttons and tabs: every one is drawn from one recipe (a rounded plate with
@@ -17,7 +19,8 @@ internal static class Icons
 internal static class GameSkin
 {
     private static FaceLibrary? art;
-    private static readonly Dictionary<string, Bitmap?> icons = [];
+    private static readonly Dictionary<string, FaceLibrary.Pixels?> icons = [];
+    private static readonly Dictionary<(string Name, int Ink), WMI.BitmapSource> tintedIcons = [];
 
     internal static event Action? Changed;
 
@@ -27,20 +30,28 @@ internal static class GameSkin
         {
             art = library;
             icons.Clear();
+            tintedIcons.Clear();
         }
         Changed?.Invoke();
     }
 
-    // Buttons' icons: the game's UI art (white pictograms such as 000_cmn_icon_close; null until the game's
-    // art is loaded, or when it lacks the icon), or for "line:..." names the editor's own line icons.
-    internal static Bitmap? Icon(string name)
+    // Keep managed BGRA pixels and their frozen WPF images in the same library generation.
+    internal static WMI.BitmapSource? Icon(string name, Color ink)
     {
         lock (icons)
         {
-            if (icons.TryGetValue(name, out Bitmap? known)) return known;
-            if (name.StartsWith(LineIcons.Prefix)) return icons[name] = LineIcons.Render(name[LineIcons.Prefix.Length..]);
-            if (art is null) return null;
-            return icons[name] = art.Sprite(name);
+            var key = (name, ink.ToArgb());
+            if (tintedIcons.TryGetValue(key, out var known)) return known;
+            if (!icons.TryGetValue(name, out var pixels))
+            {
+                if (name.StartsWith(LineIcons.Prefix, StringComparison.Ordinal))
+                    pixels = LineIcons.Render(name[LineIcons.Prefix.Length..]);
+                else if (art is not null) pixels = art.SpritePixels(name);
+                else return null;
+                icons[name] = pixels;
+            }
+            if (pixels is not { } p) return null;
+            return tintedIcons[key] = MapArt.Tinted(p.Data, p.Width, p.Height, ink);
         }
     }
 
