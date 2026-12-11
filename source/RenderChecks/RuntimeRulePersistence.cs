@@ -152,6 +152,25 @@ internal static partial class RenderChecks
             }
             CheckRuntimeRuleRecordRechecks(storage, checks, Await);
             CheckRuntimeTraitDeletion(storage, checks, Await);
+
+            // Close while the last pre-write observation is in flight. The dispatcher still
+            // pumps its continuation, just as it can when a close races a queued pace result.
+            actual = RuntimeRuleSettings.Original;
+            file.Save(new(1, identity.ExeHash, wanted, true));
+            Setup(identity); pace = GamePace.Paused; writtenBefore = writes;
+            entered.Reset(); release.Reset();
+            onPace = () => { entered.Set(); if (!release.Wait(10000)) throw new TimeoutException(); };
+            polling = (Task)Call(editor, "ReapplyRuntimeRulesAsync", true)!;
+            try
+            {
+                PumpUntil(() => entered.IsSet || polling.IsCompleted);
+                Check(entered.IsSet, "close-test-reached-pace-check");
+                editor.Close();
+            }
+            finally { release.Set(); }
+            Await(polling); onPace = null;
+            Poll(true);
+            Check(writes == writtenBefore, "closed-editor-rejects-inflight-and-new-rule-application");
             File.WriteAllText(Path.Combine(output, "checks.json"), JsonSerializer.Serialize(new { gameAccess = false, checks }, new JsonSerializerOptions { WriteIndented = true }));
             Console.WriteLine($"PASS {checks.Count} runtime preference/reconnect/pause/race checks; gameAccess=false");
         }

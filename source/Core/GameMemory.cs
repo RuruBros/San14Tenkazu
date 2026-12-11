@@ -838,73 +838,7 @@ internal static partial class GameMemory
             if (readOnly is not null) RequireSnapshotRoot(handle, identity, layout, readOnly, session!);
             using var buffers = new SnapshotReadBuffers();
             var reader = new SnapshotReader(handle, identity, layout, buffers);
-            var cities = reader.Cities();
-            var counties = reader.Counties(cities.Length);
-            var (officers, officerById) = reader.Officers();
-            var tiles = reader.Tiles();
-            var (owners, tileCounties) = ReadTileMap(tiles, before?.TileOwners, before?.TileCounties);
-            byte[] terrainTypes = ReadTerrainMap(tiles, before?.Terrain);
-            var (castles, gateBuildings, facilities) = reader.Buildings(tiles);
-            var landmarks = SnapshotReader.Landmarks(tiles);
-            var gates = reader.Gates(gateBuildings);
-            var units = reader.Units(tiles, tileCounties);
-            var militaryCaps = reader.MilitaryCaps();
-            var (forces, forceRecords, corpsRecords, corpsForce, corpsLeaders) = reader.Forces();
-            var items = reader.Items();
-            var personalities = ReadPersonalities(handle, identity, layout);
-            PlayRecord? play = ReadPlayRecord(handle, identity);
-            IReadOnlySet<int>? dlcOfficers = identity.Verified ? ReadDlcOfficers(handle, identity) : null;
-            var (playerForce, demoFlag, date, hour) = reader.State();
-
-            var runtimeProfile = RuntimeRuleBuildProfile.Find(identity);
-            var rules = identity.Verified || runtimeProfile is not null
-                ? RuntimeRulePatches.DetectFull((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, runtimeProfile)
-                : readOnly is not null ? null : RuntimeRuleSettings.Original;
-            bool originalAbilityTable = readOnly?.AbilityTable is { } table &&
-                ReadOriginalAbilityTable((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, table, runtimeProfile, rules);
-            if (session is not null)
-            {
-                var afterSession = RequirePlayingSession(identity);
-                if (session.Entries[2].Address != afterSession.Entries[2].Address)
-                    throw new GameSessionUnavailableException(afterSession with { Phase = GameSessionPhase.Transition, Error = "Game session changed during snapshot read" });
-                if (readOnly is not null) RequireSnapshotRoot(handle, identity, layout, readOnly, afterSession);
-                session = afterSession;
-            }
-            return new GameSnapshot
-            {
-                Session = session,
-                OriginalAbilityTableVerified = originalAbilityTable,
-                RuntimeRules = rules,
-                Cities = cities,
-                Counties = counties,
-                Officers = officers,
-                CastleByCity = castles,
-                TileOwners = owners,
-                TileCounties = tileCounties,
-                Terrain = terrainTypes,
-                Forces = forces,
-                ForceRecords = forceRecords,
-                CorpsRecords = corpsRecords,
-                MilitaryCaps = militaryCaps,
-                CorpsForce = corpsForce,
-                CorpsLeaders = corpsLeaders,
-                OfficerById = officerById,
-                Units = units,
-                PlayerForce = playerForce,
-                DemoFlag = demoFlag,
-                Date = date,
-                Hour = hour,
-                Pace = before is not { Date: not null, Hour: >= 0 } || date is null || hour < 0 ? GamePace.Unknown
-                    : before.Date == date && before.Hour == hour ? GamePace.Paused : GamePace.Running,
-                Tribes = cities.Where(c => c.CityId > 0 && c.IsTribe).ToArray(),
-                Gates = gates,
-                Landmarks = landmarks,
-                Facilities = facilities,
-                Items = items,
-                Personalities = personalities.ToArray(),
-                Play = play,
-                DlcOfficers = dlcOfficers
-            };
+            return reader.Read(before, session);
         }
         finally { CloseHandle(handle); }
     }
@@ -1092,18 +1026,8 @@ internal static partial class GameMemory
             foreach (RecordEdit edit in edits)
             {
                 if (edit.Changes.Count == 0) continue;
-                byte[] before = memory.Read(edit.Address, edit.Expected.Length);
-                ValidateSameRecord(classes, edit, before);
-                if (edit.Kind == RecordKind.Corps) MilitaryIntelligence.Check(memory, classes, edit, before);
-                bool Moved(FieldDef field) => !written.Contains(edit.Address + (ulong)field.Offset) && field.Read(before) != field.Read(edit.Expected);
-                IReadOnlyList<FieldDef> linked = LinkedFields.Of(edit.Kind);
-                if (edit.Changes.Where(c => ForceFields.IsAgreement(c.Field)).Select(c => c.Field).Where(Moved).ToList() is { Count: > 0 } treaties)
-                    throw new StaleEditException(edit.Label, treaties.Select(f => $"{f.Label} {f.Read(edit.Expected):N0} → {f.Read(before):N0}"));
-                if (edit.Changes.Any(c => linked.Contains(c.Field)) && linked.Where(Moved).ToList() is { Count: > 0 } moved)
-                    throw new StaleEditException(edit.Label, moved.Select(f => $"{f.Label} {f.Read(edit.Expected):N0} → {f.Read(before):N0}"));
-                foreach (FieldChange change in edit.Changes)
-                    if (Moved(change.Field) && change.Field.Read(before) != change.Value)
-                        overwritten.Add(L.Edits.Overwritten(edit.Label, change.Field.Label, change.Field.Read(edit.Expected), change.Field.Read(before), change.Value));
+                byte[] before = ReadCheckedRecord(memory, classes, edit);
+                CheckEditChanges(edit, before, written, overwritten);
                 // A 개성 slot goes in with what its old 개성 had going cleared, as the game writes one; a change to
                 // the play record raises its change mark, as the game's own setters do.
                 List<FieldChange> along = edit.Kind switch
@@ -1118,28 +1042,14 @@ internal static partial class GameMemory
                     undo.Write(edit, before, change);
                     written.Add(target);
                 }
-                byte[] after = memory.Read(edit.Address, edit.Expected.Length);
-                ValidateSameRecord(classes, edit, after);
-                if (edit.Kind == RecordKind.Corps) MilitaryIntelligence.Check(memory, classes, edit, after);
+                byte[] after = ReadCheckedRecord(memory, classes, edit);
                 foreach (FieldChange change in edit.Changes)
                 {
                     long actual = change.Field.Read(after);
                     if (actual != change.Value)
                         throw new InvalidOperationException(L.Errors.WriteMismatch(edit.Label, change.Field.Label, actual));
                 }
-                // The slots still holding the 개성 and lit go dark, read as they are now (the game lights them within
-                // seconds); not undone, as an undo restarts them again.
-                foreach (SlotRestart restart in edit.Restarts ?? [])
-                {
-                    FieldDef lit = OfficerFields.PersonalitiesInEffect;
-                    byte[] officer = memory.Read(restart.Officer, lit.Offset + lit.Size);
-                    long marks = lit.Read(officer);
-                    if (OfficerFields.Personalities[restart.Slot].Read(officer) != restart.Personality || (marks >> restart.Slot & 1) == 0) continue;
-                    var reset = new FieldChange(lit, marks & ~(1L << restart.Slot));
-                    var holder = new RecordEdit(RecordKind.Officer, restart.Officer, officer, edit.Label, [reset]);
-                    ValidateSameRecord(classes, holder, officer);
-                    undo.Write(holder, officer, reset, [OfficerFields.Personalities[restart.Slot]]);
-                }
+                RestartSlots(memory, classes, edit, undo);
             }
             commit?.Invoke();
             return overwritten;
@@ -1148,6 +1058,44 @@ internal static partial class GameMemory
         {
             undo.Restore(failure);
             throw;
+        }
+    }
+
+    private static byte[] ReadCheckedRecord(IRecordMemory memory, GameClasses classes, RecordEdit edit)
+    {
+        byte[] record = memory.Read(edit.Address, edit.Expected.Length);
+        ValidateSameRecord(classes, edit, record);
+        if (edit.Kind == RecordKind.Corps) MilitaryIntelligence.Check(memory, classes, edit, record);
+        return record;
+    }
+
+    private static void CheckEditChanges(RecordEdit edit, byte[] before, HashSet<ulong> written, List<string> overwritten)
+    {
+        bool Moved(FieldDef field) => !written.Contains(edit.Address + (ulong)field.Offset) && field.Read(before) != field.Read(edit.Expected);
+        IReadOnlyList<FieldDef> linked = LinkedFields.Of(edit.Kind);
+        if (edit.Changes.Where(c => ForceFields.IsAgreement(c.Field)).Select(c => c.Field).Where(Moved).ToList() is { Count: > 0 } treaties)
+            throw new StaleEditException(edit.Label, treaties.Select(f => $"{f.Label} {f.Read(edit.Expected):N0} → {f.Read(before):N0}"));
+        if (edit.Changes.Any(c => linked.Contains(c.Field)) && linked.Where(Moved).ToList() is { Count: > 0 } moved)
+            throw new StaleEditException(edit.Label, moved.Select(f => $"{f.Label} {f.Read(edit.Expected):N0} → {f.Read(before):N0}"));
+        foreach (FieldChange change in edit.Changes)
+            if (Moved(change.Field) && change.Field.Read(before) != change.Value)
+                overwritten.Add(L.Edits.Overwritten(edit.Label, change.Field.Label, change.Field.Read(edit.Expected), change.Field.Read(before), change.Value));
+    }
+
+    private static void RestartSlots(IRecordMemory memory, GameClasses classes, RecordEdit edit, WriteRecovery undo)
+    {
+        // The slots still holding the 개성 and lit go dark, read as they are now (the game lights them within
+        // seconds); not undone, as an undo restarts them again.
+        foreach (SlotRestart restart in edit.Restarts ?? [])
+        {
+            FieldDef lit = OfficerFields.PersonalitiesInEffect;
+            byte[] officer = memory.Read(restart.Officer, lit.Offset + lit.Size);
+            long marks = lit.Read(officer);
+            if (OfficerFields.Personalities[restart.Slot].Read(officer) != restart.Personality || (marks >> restart.Slot & 1) == 0) continue;
+            var reset = new FieldChange(lit, marks & ~(1L << restart.Slot));
+            var holder = new RecordEdit(RecordKind.Officer, restart.Officer, officer, edit.Label, [reset]);
+            ValidateSameRecord(classes, holder, officer);
+            undo.Write(holder, officer, reset, [OfficerFields.Personalities[restart.Slot]]);
         }
     }
 

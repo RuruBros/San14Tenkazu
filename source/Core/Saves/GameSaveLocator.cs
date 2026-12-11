@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Security.Cryptography;
+
 namespace San14Tenkazu;
 
 internal sealed record LoadedSaveMatch(GameSaveOfficers Save, int Matched, int Compared)
@@ -10,9 +13,8 @@ internal sealed record LoadedSaveMatch(GameSaveOfficers Save, int Matched, int C
 internal static class GameSaveLocator
 {
     internal const double MinimumMatch = 0.98;
-    internal const double SettledMatch = 0.995;
     internal const int CandidateLimit = 16;
-    private readonly record struct SaveVersion(DateTime WrittenUtc, long Length, int OfficerCount);
+    private readonly record struct SaveVersion(DateTime WrittenUtc, int Length, int OfficerCount, string Digest);
     private sealed record CachedSave(SaveVersion Version, GameSaveOfficers? Save)
     {
         internal long LastUsed;
@@ -41,38 +43,52 @@ internal static class GameSaveLocator
 
     internal static GameSaveOfficers? Parse(FileInfo file, int officerCount)
     {
-        // Directory enumeration and earlier calls can leave stale metadata in the supplied FileInfo.
-        var current = new FileInfo(file.FullName);
         try
         {
-            var version = new SaveVersion(current.LastWriteTimeUtc, current.Length, officerCount);
-            lock (cache)
+            // Hold one read-only handle while checking the bytes. Cloud replacements can preserve
+            // both timestamp and length. A failed open/read must never poison the next attempt.
+            using var stream = File.OpenRead(file.FullName);
+            if (stream.Length > GameSaveFile.MaxBytes) return null;
+            int length = (int)stream.Length;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(length);
+            try
             {
-                if (cache.TryGetValue(current.FullName, out var cached) && cached.Version == version)
-                {
-                    cached.LastUsed = ++accessOrder;
-                    return cached.Save;
-                }
+                var bytes = buffer.AsSpan(0, length);
+                stream.ReadExactly(bytes);
+                var version = new SaveVersion(File.GetLastWriteTimeUtc(stream.SafeFileHandle), length, officerCount,
+                    Convert.ToHexString(SHA256.HashData(bytes)));
+                return ParseVersion(file.FullName, version, bytes);
             }
+            finally { ArrayPool<byte>.Shared.Return(buffer); }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
 
-            // Keep file IO and decompression outside the lock. A sharing violation must be retried.
-            byte[] bytes = File.ReadAllBytes(current.FullName);
-            current.Refresh();
-            if (bytes.LongLength != version.Length || current.Length != version.Length || current.LastWriteTimeUtc != version.WrittenUtc)
-                return null;
-            GameSaveOfficers? parsed = GameSaveFile.LooksLikeSave(bytes)
-                ? GameSaveFile.Read(bytes, current.FullName, version.WrittenUtc, officerCount) : null;
-            lock (cache)
-            {
-                cache[current.FullName] = new(version, parsed) { LastUsed = ++accessOrder };
-                if (cache.Count > CandidateLimit) cache.Remove(cache.MinBy(pair => pair.Value.LastUsed).Key);
-            }
-            return parsed;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or OverflowException)
+    private static GameSaveOfficers? ParseVersion(string path, SaveVersion version, ReadOnlySpan<byte> bytes)
+    {
+        lock (cache)
         {
-            return null;
+            if (cache.TryGetValue(path, out var cached) && cached.Version == version)
+            {
+                cached.LastUsed = ++accessOrder;
+                return cached.Save;
+            }
         }
+
+        // A format error belongs to these bytes. Retain the negative result, never the input buffer.
+        GameSaveOfficers? parsed = null;
+        try
+        {
+            if (GameSaveFile.LooksLikeSave(bytes))
+                parsed = GameSaveFile.Read(bytes, path, version.WrittenUtc, version.OfficerCount);
+        }
+        catch (Exception error) when (error is InvalidDataException or OverflowException) { }
+        lock (cache)
+        {
+            cache[path] = new(version, parsed) { LastUsed = ++accessOrder };
+            if (cache.Count > CandidateLimit) cache.Remove(cache.MinBy(pair => pair.Value.LastUsed).Key);
+        }
+        return parsed;
     }
 
     internal static LoadedSaveMatch? Score(IReadOnlyList<byte[]?> records, GameSaveOfficers save)
@@ -92,12 +108,36 @@ internal static class GameSaveLocator
     internal static LoadedSaveMatch? FindLoaded(IReadOnlyList<byte[]?> records, IEnumerable<FileInfo>? candidates = null)
     {
         LoadedSaveMatch? best = null;
+        bool ambiguous = false;
         foreach (var file in (candidates ?? CandidateFiles()).Take(CandidateLimit))
         {
             if (Parse(file, records.Count) is not { } save || Score(records, save) is not { } score) continue;
-            if (best is null || score.Matched > best.Matched) best = score;
-            if (best.Ratio >= SettledMatch) break;
+            if (score.Ratio < MinimumMatch) continue;
+            if (best is null || score.Matched > best.Matched)
+            {
+                best = score;
+                ambiguous = false;
+            }
+            else if (score.Matched == best.Matched && !ambiguous)
+                ambiguous = !SameRestoration(records, best.Save, save);
         }
-        return best is { } found && found.Ratio >= MinimumMatch ? found : null;
+        return ambiguous ? null : best;
+    }
+
+    // SameOfficer deliberately ignores the two fields used for restoration. Even perfect
+    // matches can therefore disagree. Never use file order to decide what to write.
+    private static bool SameRestoration(IReadOnlyList<byte[]?> records, GameSaveOfficers a, GameSaveOfficers b)
+    {
+        for (int i = 1; i < records.Count; i++)
+        {
+            if (records[i] is not { } record) continue;
+            var left = a.Officers[i];
+            var right = b.Officers[i];
+            bool matches = GameSaveFile.SameOfficer(record, left);
+            if (matches != GameSaveFile.SameOfficer(record, right)) return false;
+            if (matches && (!left.Abilities.AsSpan().SequenceEqual(right.Abilities) ||
+                !left.Traits.AsSpan().SequenceEqual(right.Traits))) return false;
+        }
+        return true;
     }
 }

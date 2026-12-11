@@ -226,6 +226,123 @@ public sealed class GameSaveTests
         });
     }
 
+    private static byte[] LocatorRow(int index, byte ability, ushort trait = 0)
+    {
+        var row = new byte[GameSaveFile.RecordSize];
+        BinaryPrimitives.WriteUInt16LittleEndian(row.AsSpan(GameSaveFile.IdStream), (ushort)index);
+        if (index == 1)
+        {
+            row[GameSaveFile.AbilityStream] = ability;
+            BinaryPrimitives.WriteUInt16LittleEndian(row.AsSpan(GameSaveFile.TraitStream), trait);
+        }
+        return row;
+    }
+
+    [Fact]
+    public void ExactCandidateSupersedesNearMatchesEvenAfterAnAmbiguousTie()
+    {
+        const int slots = 201;
+        var exact = SyntheticSave(slots, i => LocatorRow(i, 150));
+        var live = exact.Streams.Select(Memory).ToArray();
+        live[1][SaveRestore.AbilityOffset] = 100;
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            FileInfo Candidate(string name, byte ability)
+            {
+                var file = new FileInfo(Path.Combine(folder.FullName, name));
+                File.WriteAllBytes(file.FullName, SyntheticSave(slots, i =>
+                {
+                    var row = LocatorRow(i, ability);
+                    if (i == slots - 1) row[0]++;
+                    return row;
+                }).File);
+                return file;
+            }
+            var a = Candidate("a", 170);
+            var b = Candidate("b", 180);
+            var c = new FileInfo(Path.Combine(folder.FullName, "exact"));
+            File.WriteAllBytes(c.FullName, exact.File);
+            Assert.Equal(199, GameSaveLocator.FindLoaded(live, [a])!.Matched);
+            Assert.Null(GameSaveLocator.FindLoaded(live, [a, b]));
+            foreach (var candidates in new[] { new[] { a, b, c }, new[] { c, b, a } })
+            {
+                var best = GameSaveLocator.FindLoaded(live, candidates)!;
+                Assert.Equal(200, best.Matched);
+                var write = Assert.Single(SaveRestore.Plan(live[1], 0, best.Save.Officers[1], Full));
+                Assert.Equal(150, write.After[0]);
+            }
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(150, 0, true)]
+    [InlineData(170, 0, false)]
+    [InlineData(150, 1, false)]
+    public void TiedCandidatesMustAgreeOnRestoration(byte ability, ushort trait, bool safe)
+    {
+        var original = SyntheticSave(Count, i => LocatorRow(i, 150));
+        var live = original.Streams.Select(Memory).ToArray();
+        WithSave(a => WithSave(b =>
+        {
+            File.WriteAllBytes(a.FullName, original.File);
+            File.WriteAllBytes(b.FullName, SyntheticSave(Count, i => LocatorRow(i, ability, trait)).File);
+            Assert.Equal(safe, GameSaveLocator.FindLoaded(live, [a, b]) is not null);
+            Assert.Equal(safe, GameSaveLocator.FindLoaded(live, [b, a]) is not null);
+        }));
+    }
+
+    [Fact]
+    public void CacheDetectsReplacedContentWithIdenticalFileMetadata()
+    {
+        WithSave(file =>
+        {
+            byte[] Save(byte ability) => SyntheticSave(Count, i => LocatorRow(i, ability)).File;
+            File.WriteAllBytes(file.FullName, Save(150));
+            var old = GameSaveLocator.Parse(file, Count)!;
+            var replacement = Save(151);
+            Assert.Equal(old.Length, replacement.Length);
+            File.WriteAllBytes(file.FullName, replacement);
+            File.SetLastWriteTimeUtc(file.FullName, old.WrittenUtc);
+            Assert.Equal(151, GameSaveLocator.Parse(file, Count)!.Officers[1].Abilities[0]);
+            using (file.Open(FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Assert.Null(GameSaveLocator.Parse(file, Count));
+        });
+    }
+
+    [Fact]
+    public void CorruptContentIsNotDecodedAgainAndCanBeRepairedInPlace()
+    {
+        WithSave(file =>
+        {
+            var valid = File.ReadAllBytes(file.FullName);
+            var broken = (byte[])valid.Clone();
+            int block = broken.AsSpan().IndexOf(LwcCodec.Magic);
+            BinaryPrimitives.WriteInt32LittleEndian(broken.AsSpan(block + 4), 2 * 1024 * 1024);
+            File.WriteAllBytes(file.FullName, broken);
+            DateTime stamp = File.GetLastWriteTimeUtc(file.FullName);
+            Assert.Null(GameSaveLocator.Parse(file, Count));
+            long start = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 10; i++) Assert.Null(GameSaveLocator.Parse(file, Count));
+            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0, 256 * 1024);
+            File.WriteAllBytes(file.FullName, valid);
+            File.SetLastWriteTimeUtc(file.FullName, stamp);
+            Assert.NotNull(GameSaveLocator.Parse(file, Count));
+        });
+    }
+
+    [Fact]
+    public void OversizedSaveIsRejectedBeforeAllocatingTheWorld()
+    {
+        var bytes = SyntheticSave(Count, i => LocatorRow(i, 150)).File;
+        int block = bytes.AsSpan().IndexOf(LwcCodec.Magic);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(block + 4), GameSaveFile.MaxBytes + 1);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Throws<InvalidDataException>(() => GameSaveFile.Read(bytes, "oversize", DateTime.UtcNow, Count));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0, 256 * 1024);
+    }
+
     private static void WithSave(Action<FileInfo> test)
     {
         var file = new FileInfo(Path.GetTempFileName());

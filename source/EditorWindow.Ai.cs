@@ -127,7 +127,7 @@ internal sealed partial class EditorWindow
 
     private void ScheduleAiRetry()
     {
-        if (!connectionClosed && game is not null) aiRetry.Start();
+        if (game is { } identity && IsActiveConnection(identity)) aiRetry.Start();
     }
 
     // After a connection: the kept numbers go in again where the game holds its file's values (it started over); a
@@ -140,8 +140,27 @@ internal sealed partial class EditorWindow
         if (game is not { } identity || !GameCapabilities.Inspect(identity, GameFeature.AiTrees).CanAttempt ||
             LoadAiTrees(quiet: true) is not { } trees) return;
         Dictionary<string, int> kept = ActiveAiAdjustments.Load(aiStamp);
+        await TryReapplyAiExtensionsAsync(identity, trees);
+        if (kept.Count == 0 || !IsActiveConnection(identity) || !ReferenceEquals(aiTrees, trees)) return;
+        EditPlan? plan;
+        try { plan = await PlanAiReapplyAsync(identity, trees, kept, aiStamp); }
+        catch (Exception ex) when (IsAiReadFailure(ex))
+        {
+            if (IsActiveConnection(identity)) ScheduleAiRetry();
+            return;
+        }
+        if (plan is null || !IsActiveConnection(identity) || !ReferenceEquals(aiTrees, trees)) return;
+        if (plan.Refused) AddLog(plan.Refusal);
+        else if (plan.Edits.Count > 0) await WriteAsync([.. plan.Edits]);
+    }
+
+    private static bool IsAiReadFailure(Exception error) =>
+        error is InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception;
+
+    private async Task TryReapplyAiExtensionsAsync(GameIdentity identity, AiTree[] trees)
+    {
         try { if (identity.Verified || AiBuildProfile.IsNovember(identity)) await ReapplyAiExtensionsAsync(identity, trees); }
-        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (IsAiReadFailure(ex))
         {
             AddLog(L.AiExtensions.Failed(ex.Message));
             // Startup can precede tree construction; the ordinary AI path uses the same retry timer.
@@ -150,49 +169,36 @@ internal sealed partial class EditorWindow
                 && !ex.Message.Contains(L.AiExtensions.InvalidSettings, StringComparison.Ordinal)) ScheduleAiRetry();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AddLog(L.AiExtensions.Failed(ex.Message)); }
-        if (connectionClosed || game != identity || kept.Count == 0) return;
-        (List<(AiGuideValue Value, int Raw)> Write, List<(AiGuideValue Value, int? Now, int Kept)> Other) decided;
-        try
+    }
+
+    private async Task<EditPlan?> PlanAiReapplyAsync(GameIdentity identity, AiTree[] trees, Dictionary<string, int> kept, string stamp)
+    {
+        bool Current() => IsActiveConnection(identity) && ReferenceEquals(aiTrees, trees) && aiStamp == stamp;
+        if (AiBuildProfile.IsNovember(identity) && (layout is not { } found ||
+            await Task.Run(() => GameMemory.ReadPace(identity, found)) != GamePace.Paused))
         {
-            if (AiBuildProfile.IsNovember(identity) && (layout is not { } found ||
-                await Task.Run(() => GameMemory.ReadPace(identity, found)) != GamePace.Paused))
-            {
-                ScheduleAiRetry();
-                return;
-            }
-            decided = await Task.Run(() =>
-            {
-                AiLiveTree[] live = GameMemory.ReadAiTrees(identity, trees, aiStamp);
-                return GameMemory.ReadAi(identity, memory => AiEdits.Reapply(memory, trees, live, kept,
-                    AiBuildProfile.Values(AiBuildProfile.Pages(aiStamp, trees))));
-            });
+            if (Current()) ScheduleAiRetry();
+            return null;
         }
-        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        if (!Current()) return null;
+        var decided = await Task.Run(() =>
         {
-            ScheduleAiRetry();
-            return;
-        }
+            AiLiveTree[] live = GameMemory.ReadAiTrees(identity, trees, stamp);
+            return GameMemory.ReadAi(identity, memory => AiEdits.Reapply(memory, trees, live, kept,
+                AiBuildProfile.Values(AiBuildProfile.Pages(stamp, trees))));
+        });
+        if (!Current()) return null;
         foreach ((AiGuideValue value, int? now, int raw) in decided.Other)
             AddLog(L.Ai.ReapplyOther(value.Label, now is int n ? AiText.Number(value.Shown(n)) : L.AiGuide.Differs, AiText.Number(value.Shown(raw))));
-        if (decided.Write.Count == 0) return;
-        AddLog(L.Ai.ReapplyWrote(decided.Write.Count));
-        EditPlan plan;
-        try
+        if (decided.Write.Count == 0) return null;
+        EditPlan plan = await Task.Run(() =>
         {
-            plan = await Task.Run(() =>
-            {
-                AiLiveTree[] live = GameMemory.ReadAiTrees(identity, trees, aiStamp);
-                return GameMemory.ReadAi(identity, memory => AiEdits.Plan(memory, trees, live, L.Ai.EditLabel(L.Ai.Title), decided.Write));
-            });
-        }
-        catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            ScheduleAiRetry();
-            return;
-        }
-        if (connectionClosed || game != identity || !ReferenceEquals(aiTrees, trees)) return;
-        if (plan.Refused) AddLog(plan.Refusal);
-        else if (plan.Edits.Count > 0) await WriteAsync([.. plan.Edits]);
+            AiLiveTree[] live = GameMemory.ReadAiTrees(identity, trees, stamp);
+            return GameMemory.ReadAi(identity, memory => AiEdits.Plan(memory, trees, live, L.Ai.EditLabel(L.Ai.Title), decided.Write));
+        });
+        if (!Current()) return null;
+        if (!plan.Refused && plan.Edits.Count > 0) AddLog(L.Ai.ReapplyWrote(decided.Write.Count));
+        return plan;
     }
 
     private static bool IsAi(RecordEdit edit) => edit.Kind is RecordKind.AiNode or RecordKind.AiArgs;
@@ -240,10 +246,10 @@ internal sealed partial class EditorWindow
         var stamp = aiStamp;
         AiExtensionSettings settings = ActiveAiExtensions.Load(stamp);
         AiExtensionStatus current = await Task.Run(() => ReadAiExtensionSettings(identity, trees, stamp));
-        if (connectionClosed || game != identity || current.Settings == settings) return;
+        if (!IsActiveConnection(identity) || !ReferenceEquals(aiTrees, trees) || current.Settings == settings) return;
         if (AiBuildProfile.IsNovember(identity) && await Task.Run(() => GameMemory.ReadPace(identity, found)) != GamePace.Paused)
         { ScheduleAiRetry(); return; }
-        if (connectionClosed || game != identity) return;
+        if (!IsActiveConnection(identity) || !ReferenceEquals(aiTrees, trees)) return;
         SetBusy(true, scanning: false);
         try
         {

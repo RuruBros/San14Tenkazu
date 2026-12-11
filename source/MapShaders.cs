@@ -314,7 +314,7 @@ internal sealed class MapShaders : IDisposable
     private byte[]? woodsTerrainAsked;
     private readonly List<(int Start, int Count)> visibleTrees = [];
 
-    private void DrawTrees(ID3D11DeviceContext dc, Target target, Camera camera, float opacity, byte[]? terrain)
+    private void PrepareWoods(MapTrees.Sprite[] sprites, byte[]? terrain)
     {
         lock (sync)
         {
@@ -324,33 +324,50 @@ internal sealed class MapShaders : IDisposable
                 woods = woodsMade;
                 woodsMade = null;
             }
-        }
-        if (MapTrees.Sprites is not { } sprites) return;
-        if (!ReferenceEquals(woodsAsked, sprites) || !ReferenceEquals(woodsTerrainAsked, terrain))
-        {
+            if (ReferenceEquals(woodsAsked, sprites) && ReferenceEquals(woodsTerrainAsked, terrain)) return;
             woodsAsked = sprites;
             woodsTerrainAsked = terrain;
-            ID3D11Device worker = device.QueryInterface<ID3D11Device>();
-            Task.Run(() =>
-            {
-                Woods? made = null;
-                try { made = MakeWoods(worker, sprites, terrain); }
-                catch (Exception ex) when (ex is not OutOfMemoryException) { Debug.WriteLine("Trees not made: " + ex.Message); }
-                finally { worker.Dispose(); }
-                if (made is null) return;
-                lock (sync)
-                {
-                    if (disposed || !ReferenceEquals(woodsAsked, sprites) || !ReferenceEquals(woodsTerrainAsked, terrain))
-                    {
-                        made.Dispose();
-                        return;
-                    }
-                    woodsMade?.Dispose();
-                    woodsMade = made;
-                }
-                Ready?.Invoke();
-            });
         }
+        ID3D11Device worker = device.QueryInterface<ID3D11Device>();
+        Task.Run(() =>
+        {
+            Woods? made = null;
+            try { made = MakeWoods(worker, sprites, terrain); }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { Debug.WriteLine("Trees not made: " + ex.Message); }
+            finally { worker.Dispose(); }
+            if (made is null) return;
+            lock (sync)
+            {
+                if (disposed || !ReferenceEquals(woodsAsked, sprites) || !ReferenceEquals(woodsTerrainAsked, terrain))
+                {
+                    made.Dispose();
+                    return;
+                }
+                woodsMade?.Dispose();
+                woodsMade = made;
+            }
+            Ready?.Invoke();
+        });
+    }
+
+    private void CollectVisibleTrees(Woods made, Target target, Camera camera)
+    {
+        var visible = new W.Rect(-camera.X / camera.Scale, -camera.Y / camera.Scale, target.Width / camera.Scale, target.Height / camera.Scale);
+        visible.Inflate(1 / camera.Scale, 1 / camera.Scale);
+        visibleTrees.Clear();
+        foreach (var batch in made.Batches)
+            if (visible.IntersectsWith(batch.Bounds))
+            {
+                if (visibleTrees.Count > 0 && visibleTrees[^1].Start + visibleTrees[^1].Count == batch.Start)
+                    visibleTrees[^1] = (visibleTrees[^1].Start, visibleTrees[^1].Count + batch.Count);
+                else visibleTrees.Add((batch.Start, batch.Count));
+            }
+    }
+
+    private void DrawTrees(ID3D11DeviceContext dc, Target target, Camera camera, float opacity, byte[]? terrain)
+    {
+        if (MapTrees.Sprites is not { } sprites) return;
+        PrepareWoods(sprites, terrain);
         if (opacity <= 0 || woods is not { Count: > 0 } made || (!ReferenceEquals(made.Sprites, sprites) || !ReferenceEquals(made.Terrain, terrain))) return;
         var constants = new Vector4[3];
         for (int kind = 0; kind < 2; kind++)
@@ -365,16 +382,7 @@ internal sealed class MapShaders : IDisposable
         dc.PSSetConstantBuffer(1, treeConstants);
         dc.PSSetShaderResources(1, [made.Pictures[0]!, made.Pictures[1]!]);
         dc.PSSetSampler(1, clear);
-        var visible = new W.Rect(-camera.X / camera.Scale, -camera.Y / camera.Scale, target.Width / camera.Scale, target.Height / camera.Scale);
-        visible.Inflate(1 / camera.Scale, 1 / camera.Scale);
-        visibleTrees.Clear();
-        foreach (var batch in made.Batches)
-            if (visible.IntersectsWith(batch.Bounds))
-            {
-                if (visibleTrees.Count > 0 && visibleTrees[^1].Start + visibleTrees[^1].Count == batch.Start)
-                    visibleTrees[^1] = (visibleTrees[^1].Start, visibleTrees[^1].Count + batch.Count);
-                else visibleTrees.Add((batch.Start, batch.Count));
-            }
+        CollectVisibleTrees(made, target, camera);
         // All the shadows, then all the trees, northern ones first (MapTrees.Draw).
         for (int pass = 0; pass < 2; pass++)
         {

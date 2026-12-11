@@ -22,6 +22,8 @@ internal static class GameSaveFile
     internal const int FileVersion = 0x66;
     internal const int RecordSize = 402;
     internal const int OfficerTableIndex = 11;
+    // Per-file resource budget for automatic save discovery, including the decoded world.
+    internal const int MaxBytes = 64 * 1024 * 1024;
     private const int HeaderScanLimit = 0x200;
     private static ReadOnlySpan<byte> Signature => "SN14SVEXVER"u8;
 
@@ -41,18 +43,21 @@ internal static class GameSaveFile
 
     internal static GameSaveOfficers? Read(string path, int officerCount)
     {
-        var info = new FileInfo(path);
-        return Read(File.ReadAllBytes(path), path, info.LastWriteTimeUtc, officerCount);
+        using var file = File.OpenRead(path);
+        if (file.Length > MaxBytes) throw new InvalidDataException(L.RuntimeErrors.SaveFormat("size"));
+        var bytes = new byte[(int)file.Length];
+        file.ReadExactly(bytes);
+        return Read(bytes, path, File.GetLastWriteTimeUtc(file.SafeFileHandle), officerCount);
     }
 
     // Null when the file holds no officer table of this size; throws when it is not a save of this version.
-    internal static GameSaveOfficers? Read(byte[] file, string path, DateTime writtenUtc, int officerCount)
+    internal static GameSaveOfficers? Read(ReadOnlySpan<byte> file, string path, DateTime writtenUtc, int officerCount)
     {
         if (!LooksLikeSave(file)) throw new InvalidDataException(L.RuntimeErrors.SaveFormat("header"));
-        int block = file.AsSpan(0, HeaderScanLimit).IndexOf(LwcCodec.Magic);
+        int block = file[..HeaderScanLimit].IndexOf(LwcCodec.Magic);
         if (block < 0) throw new InvalidDataException(L.RuntimeErrors.SaveFormat("block"));
-        int year = BinaryPrimitives.ReadUInt16LittleEndian(file.AsSpan(0xD7)), month = file[0xD9], day = file[0xDA];
-        byte[] stream = LwcCodec.Decode(file, block);
+        int year = BinaryPrimitives.ReadUInt16LittleEndian(file[0xD7..]), month = file[0xD9], day = file[0xDA];
+        byte[] stream = LwcCodec.Decode(file, block, maxDecodedBytes: MaxBytes);
         int table = FindOfficerTable(stream, officerCount);
         if (table < 0) return null;
         var officers = new SaveOfficer[officerCount];
@@ -63,7 +68,7 @@ internal static class GameSaveFile
                 Enumerable.Range(0, 5).Select(k => BinaryPrimitives.ReadInt32LittleEndian(record.AsSpan(ExperienceStream + 4 * k))).ToArray(),
                 Enumerable.Range(0, 9).Select(k => BinaryPrimitives.ReadUInt16LittleEndian(record.AsSpan(TraitStream + 2 * k))).ToArray(), record);
         }
-        return new(path, writtenUtc, file.LongLength, year, month, day, officers);
+        return new(path, writtenUtc, file.Length, year, month, day, officers);
     }
 
     // The previous table's index, this table's count, the records, then this table's index.

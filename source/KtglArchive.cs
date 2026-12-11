@@ -125,62 +125,76 @@ internal static class KtglArchive
     internal static void ReadTo(FileStream stream, long offset, int size, Func<int, Stream> createOutput)
     {
         if (offset < 0 || size < 0x38) throw new InvalidDataException(L.Errors.ResourceFormat);
-        long entryEnd = checked(offset + size);
-        if (entryEnd > stream.Length) throw new InvalidDataException(L.Errors.ResourceFormat);
+        if (offset > stream.Length - size) throw new InvalidDataException(L.Errors.ResourceFormat);
         stream.Seek(offset, SeekOrigin.Begin);
         Span<byte> header = stackalloc byte[0x38];
         stream.ReadExactly(header);
-        if (!header[..8].SequenceEqual("IDRK0000"u8)) throw new InvalidDataException(L.Errors.ResourceFormat);
-        int dataSize = checked((int)BinaryPrimitives.ReadInt64LittleEndian(header[0x10..]));
-        int fileSize = checked((int)BinaryPrimitives.ReadInt64LittleEndian(header[0x18..]));
-        uint flags = BinaryPrimitives.ReadUInt32LittleEndian(header[0x2C..]);
-        int start = PayloadStart(header, size);
-        if (dataSize < 0 || fileSize < 0) throw new InvalidDataException(L.Errors.ResourceFormat);
-        long end = Math.Min(checked(offset + start + dataSize), entryEnd);
+        var (start, length, compressed) = ReadPayload(header, size);
         stream.Seek(offset + start, SeekOrigin.Begin);
-        bool compressed = (flags & FlagZlib) != 0;
-        int outputLength = compressed ? fileSize : (int)(end - stream.Position);
-        using Stream output = createOutput(outputLength);
+        using Stream output = createOutput(length);
         byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(64 * 1024);
         try
         {
-            int written = 0;
-            if (!compressed)
-            {
-                while (written < outputLength)
-                {
-                    int count = Math.Min(buffer.Length, outputLength - written);
-                    stream.ReadExactly(buffer.AsSpan(0, count));
-                    output.Write(buffer.AsSpan(0, count));
-                    written += count;
-                }
-            }
-            else
-            {
-                Span<byte> chunkHeader = stackalloc byte[4];
-                while (written < outputLength && stream.Position + 4 <= end)
-                {
-                    stream.ReadExactly(chunkHeader);
-                    int chunk = BinaryPrimitives.ReadInt32LittleEndian(chunkHeader);
-                    if (chunk <= 0 || chunk > end - stream.Position) throw new InvalidDataException(L.Errors.ResourceFormat);
-                    long chunkEnd = stream.Position + chunk;
-                    using (var zlib = new ZLibStream(new ChunkStream(stream, chunk), CompressionMode.Decompress))
-                    {
-                        int read;
-                        while (written < outputLength && (read = zlib.Read(buffer.AsSpan(0, Math.Min(buffer.Length, outputLength - written)))) > 0)
-                        {
-                            output.Write(buffer.AsSpan(0, read));
-                            written += read;
-                        }
-                        if (written == outputLength && zlib.ReadByte() != -1) throw new InvalidDataException(L.Errors.ResourceFormat);
-                    }
-                    stream.Seek(chunkEnd, SeekOrigin.Begin);
-                }
-            }
-            if (written != outputLength) throw new InvalidDataException(L.Errors.ResourceFormat);
-            stream.Seek(entryEnd, SeekOrigin.Begin);
+            if (compressed) InflateChunks(stream, offset + size, output, length, buffer);
+            else CopyRaw(stream, output, length, buffer);
         }
         finally { System.Buffers.ArrayPool<byte>.Shared.Return(buffer); }
+    }
+
+    // Bound both managed and native buffers before calling the consumer. The largest installed
+    // G1T is just over 256 MiB; other resources are below 128 MiB. DEFLATE can emit at most
+    // 258 bytes per two bits (one length and one distance code).
+    private static (int Start, int Length, bool Compressed) ReadPayload(ReadOnlySpan<byte> header, int size)
+    {
+        if (!header[..8].SequenceEqual("IDRK0000"u8) || BinaryPrimitives.ReadInt64LittleEndian(header[8..]) != size)
+            throw new InvalidDataException(L.Errors.ResourceFormat);
+        int start = PayloadStart(header, size);
+        long stored = BinaryPrimitives.ReadInt64LittleEndian(header[0x10..]);
+        long length = BinaryPrimitives.ReadInt64LittleEndian(header[0x18..]);
+        uint type = BinaryPrimitives.ReadUInt32LittleEndian(header[0x28..]);
+        bool compressed = (BinaryPrimitives.ReadUInt32LittleEndian(header[0x2C..]) & FlagZlib) != 0;
+        int limit = (type == TextureType ? 512 : 128) * 1024 * 1024;
+        if (stored != size - start || length < 0 || length > limit ||
+            (compressed ? length > stored * 1032 : length != stored))
+            throw new InvalidDataException(L.Errors.ResourceFormat);
+        return (start, (int)length, compressed);
+    }
+
+    private static void CopyRaw(Stream source, Stream output, int remaining, byte[] buffer)
+    {
+        while (remaining > 0)
+        {
+            var part = buffer.AsSpan(0, Math.Min(buffer.Length, remaining));
+            source.ReadExactly(part);
+            output.Write(part);
+            remaining -= part.Length;
+        }
+    }
+
+    private static void InflateChunks(FileStream stream, long end, Stream output, int remaining, byte[] buffer)
+    {
+        Span<byte> header = stackalloc byte[4];
+        while (stream.Position < end)
+        {
+            if (end - stream.Position < header.Length) throw new InvalidDataException(L.Errors.ResourceFormat);
+            stream.ReadExactly(header);
+            int length = BinaryPrimitives.ReadInt32LittleEndian(header);
+            // Installed archives terminate the chunk list with a zero word. Only accept it at EOF.
+            if (length == 0 && stream.Position == end) break;
+            if (remaining == 0 || length <= 0 || length > end - stream.Position)
+                throw new InvalidDataException(L.Errors.ResourceFormat);
+            long next = stream.Position + length;
+            using var zlib = new ZLibStream(new ChunkStream(stream, length), CompressionMode.Decompress);
+            int read;
+            while ((read = zlib.Read(buffer)) != 0)
+            {
+                if (read > remaining) throw new InvalidDataException(L.Errors.ResourceFormat);
+                output.Write(buffer.AsSpan(0, read));
+                remaining -= read;
+            }
+            if (stream.Position != next) throw new InvalidDataException(L.Errors.ResourceFormat);
+        }
+        if (remaining != 0) throw new InvalidDataException(L.Errors.ResourceFormat);
     }
 
     // Zlib may read ahead; keep it within this chunk and leave the archive open for the next one.
@@ -195,6 +209,8 @@ internal static class KtglArchive
         public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
         public override int Read(Span<byte> buffer)
         {
+            // A complete zlib stream finishes on its own. A request beyond the chunk indicates truncation.
+            if (remaining == 0 && !buffer.IsEmpty) throw new InvalidDataException(L.Errors.ResourceFormat);
             int read = source.Read(buffer[..Math.Min(buffer.Length, remaining)]);
             remaining -= read;
             return read;
@@ -217,11 +233,12 @@ internal static class KtglArchive
         if (g1t.Length < 0x20 || !g1t[..4].SequenceEqual("GT1G"u8)) return [];
         int headerSize = BinaryPrimitives.ReadInt32LittleEndian(g1t[0x0C..]);
         int count = BinaryPrimitives.ReadInt32LittleEndian(g1t[0x10..]);
-        if ((uint)headerSize > g1t.Length || (uint)count > (g1t.Length - headerSize) / 4)
+        if (headerSize < 0x1C || headerSize > g1t.Length || (uint)count > (g1t.Length - headerSize) / 12)
             throw new InvalidDataException(L.Errors.ResourceFormat);
         if (count == 0) return [];
         ReadOnlySpan<byte> offsets = g1t[headerSize..];
         int header = TextureHeader(offsets, 0, headerSize);
+        if (header < headerSize + count * 4) throw new InvalidDataException(L.Errors.ResourceFormat);
         var textures = new G1tTexture[count];
         for (int i = 0; i < count; i++)
         {

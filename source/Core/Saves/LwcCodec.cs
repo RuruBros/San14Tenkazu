@@ -12,11 +12,11 @@ internal static class LwcCodec
     internal static bool IsBlock(ReadOnlySpan<byte> data, int offset)
         => offset >= 0 && data.Length - offset >= HeaderSize && data.Slice(offset, 4).SequenceEqual(Magic);
 
-    internal static byte[] Decode(ReadOnlySpan<byte> file, int offset, bool requireCompletePayload = false)
+    internal static byte[] Decode(ReadOnlySpan<byte> file, int offset, bool requireCompletePayload = false, int maxDecodedBytes = int.MaxValue)
     {
         if (!IsBlock(file, offset)) throw new InvalidDataException(L.RuntimeErrors.SaveFormat("magic"));
         int decoded = BitConverter.ToInt32(file.Slice(offset + 4, 4)), payload = BitConverter.ToInt32(file.Slice(offset + 8, 4));
-        if (decoded < 0 || payload < 0 || (long)payload + HeaderSize != file.Length - offset)
+        if (decoded < 0 || decoded > maxDecodedBytes || payload < 0 || (long)payload + HeaderSize != file.Length - offset)
             throw new InvalidDataException(L.RuntimeErrors.SaveFormat("size"));
         ReadOnlySpan<byte> table = file.Slice(offset + 12, 256);
         var bits = new BitReader(file[(offset + HeaderSize)..]);

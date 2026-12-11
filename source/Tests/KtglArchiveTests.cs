@@ -176,6 +176,67 @@ public sealed class KtglArchiveTests
         WithFile(entry, (stream, offset) => Assert.Throws<InvalidDataException>(() => KtglArchive.Read(stream, offset, entry.Length + 2)));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(4)]
+    public void RejectsTextureHeadersInsideTheOffsetTable(int first)
+    {
+        var bytes = new byte[0x48];
+        "GT1G"u8.CopyTo(bytes);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(12), 0x20);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(16), 2);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(0x20), first);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(0x24), 24);
+        Assert.Throws<InvalidDataException>(() => KtglArchive.G1tTextures(bytes));
+    }
+
+    [Theory]
+    [InlineData(1 << 30)]
+    [InlineData(1 << 22)]
+    public void RejectsImpossibleOutputBeforeAskingForStorage(int length)
+    {
+        byte[] entry = Entry([42], true);
+        BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(0x18), length);
+        WithFile(entry, (stream, offset) => Assert.Throws<InvalidDataException>(() =>
+            KtglArchive.ReadTo(stream, offset, entry.Length, _ => throw new InvalidOperationException("Output requested"))));
+    }
+
+    [Fact]
+    public void RejectsSurplusCompressedChunkAtExactOutputBoundary()
+    {
+        byte[] entry = Entry(Payload(65_537), true);
+        BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(0x18), 65_536);
+        WithFile(entry, (stream, offset) => Assert.Throws<InvalidDataException>(() => KtglArchive.Read(stream, offset, entry.Length)));
+    }
+
+    [Fact]
+    public void AcceptsOnlyOneFinalZeroChunkMarker()
+    {
+        byte[] expected = Payload(256);
+        byte[] entry = [.. Entry(expected, true), 0, 0, 0, 0];
+        SetStoredLength(entry);
+        WithFile(entry, (stream, offset) => Assert.Equal(expected, KtglArchive.Read(stream, offset, entry.Length)));
+        entry[^4] = 1;
+        WithFile(entry, (stream, offset) => Assert.Throws<InvalidDataException>(() => KtglArchive.Read(stream, offset, entry.Length)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RejectsTruncationEvenWhenIndexAndPayloadLengthsWereAdjusted(bool compressed)
+    {
+        byte[] entry = Entry(Payload(129), compressed)[..^1];
+        SetStoredLength(entry);
+        if (compressed) BinaryPrimitives.WriteInt32LittleEndian(entry.AsSpan(0x38 + 24), entry.Length - 0x38 - 24 - 4);
+        WithFile(entry, (stream, offset) => Assert.Throws<InvalidDataException>(() => KtglArchive.Read(stream, offset, entry.Length)));
+    }
+
+    private static void SetStoredLength(byte[] entry)
+    {
+        BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(8), entry.Length);
+        BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(0x10), entry.Length - 0x38 - 24);
+    }
+
     private static byte[] Payload(int length)
     {
         byte[] data = new byte[length]; new Random(14).NextBytes(data); return data;

@@ -100,74 +100,86 @@ internal sealed partial class EditorWindow
         map.SetSnapshot(snapshot); FillLists(); ReopenEditor();
     }
 
+    private void ShowRuntimeRuleNotice(GameIdentity identity, string text)
+    {
+        if (runtimeRuleNotice != text) { runtimeRuleNotice = text; AddLog(text); }
+        if (runtimeRulesWindow is { } window && runtimeRulesIdentity == identity) window.Status.Text = text;
+    }
+
+    private async Task<RuntimeRulePreference?> PendingRuntimeRuleChangeAsync(GameIdentity identity, GameLayout currentLayout,
+        RuntimeRulePreferenceFile preferences, Func<bool> isCurrent)
+    {
+        var current = await Task.Run(() => runtimeRuleAccess.Read(identity));
+        if (!isCurrent()) return null;
+        var preference = preferences.Read();
+        if (preference is null)
+        {
+            preference = preferences.AdoptCommitted(identity, current);
+            if (preference is null) return null;
+            ShowRuntimeRuleNotice(identity, L.GameSettingsUi.AdoptedCurrentRules);
+        }
+        preference.CheckBuild(identity.ExeHash);
+        if (current is null)
+        {
+            ShowRuntimeRuleNotice(identity, L.GameSettingsUi.UnknownRulesDeferred);
+            return null;
+        }
+        if (current != preference.Settings) return preference;
+
+        // A load can reuse storage. Check officer data even when the patch bytes match.
+        // Skip the slower pause check when both the settings and the data already agree.
+        if (current.Growth || current.Traits9 || current.Expanded)
+        {
+            bool changed = await Task.Run(() => runtimeRuleAccess.NeedsExperienceReapply?.Invoke(
+                identity, currentLayout, current, preferences.ReceiptPath(identity)) ?? false);
+            if (!isCurrent() || preferences.Read() != preference) return null;
+            if (changed) return preference;
+        }
+        if (runtimeRulesWindow is { } same && runtimeRulesIdentity == identity)
+        {
+            same.ShowSettings(current);
+            same.ShowSaved(preference);
+        }
+        runtimeRuleNotice = "";
+        return null;
+    }
+
     private async Task ReapplyRuntimeRulesAsync(bool retry = false)
     {
-        if (busy || refreshing || runtimeRulesChecking || runtimeRulesChanging || layoutRecovering
-            || seasonClosing || seasonDisconnecting || game is not { } identity || !RuntimeRuleBuildProfile.Supports(identity) || layout is null) return;
+        if (busy || refreshing || runtimeRulesChecking || runtimeRulesChanging || game is not { } identity ||
+            !IsActiveConnection(identity) || !RuntimeRuleBuildProfile.Supports(identity) || layout is null) return;
         var preferences = runtimeRuleFile.For(identity);
         if (retry) runtimeRuleFailure = null;
         if (runtimeRuleFailure == identity) return;
-        bool Pending() => HasPendingEdits || RulesPending || runtimeRulesWindow?.HasPendingChanges == true;
-        if (Pending()) return;
-        var observed = snapshot; var currentLayout = layout;
-        bool Current() => !busy && !refreshing && !layoutRecovering && game == identity && ReferenceEquals(snapshot, observed) && !seasonClosing && !seasonDisconnecting;
-        void Notice(string text)
-        {
-            if (runtimeRuleNotice != text) { runtimeRuleNotice = text; AddLog(text); }
-            if (runtimeRulesWindow is { } window && runtimeRulesIdentity == identity) window.Status.Text = text;
-        }
+        var observed = snapshot;
+        var currentLayout = layout;
+        bool Current() => !busy && !refreshing && IsActiveConnection(identity) && ReferenceEquals(snapshot, observed)
+            && !HasPendingEdits && !RulesPending && runtimeRulesWindow?.HasPendingChanges != true;
+        if (!Current()) return;
         bool writing = false;
         runtimeRulesChecking = true;
         try
         {
-            var current = await Task.Run(() => runtimeRuleAccess.Read(identity));
-            if (!Current() || Pending()) return;
-            var preference = preferences.Read();
-            if (preference is null)
-            {
-                preference = preferences.AdoptCommitted(identity, current);
-                if (preference is null) return;
-                Notice(L.GameSettingsUi.AdoptedCurrentRules);
-            }
-            preference.CheckBuild(identity.ExeHash);
-            if (current is null) { Notice(L.GameSettingsUi.UnknownRulesDeferred); return; }
-            // The steady state (rules already applied, officer data already right) is decided without watching the
-            // clock: ReadPace waits up to 0.8 s while the game is paused, and this runs after every live refresh.
-            if (current == preference.Settings)
-            {
-                bool experienceChanged = false;
-                if (preference.Settings.Growth || preference.Settings.Traits9 || preference.Settings.Expanded)
-                {
-                    // Matching patch bytes and table addresses do not prove that officer data still matches.
-                    // A load can reuse storage; save discovery can also find recovery data on a later refresh.
-                    experienceChanged = await Task.Run(() => runtimeRuleAccess.NeedsExperienceReapply?.Invoke(identity, currentLayout, preference.Settings, preferences.ReceiptPath(identity)) ?? false);
-                    if (!Current() || Pending() || preferences.Read() != preference) return;
-                }
-                if (!experienceChanged)
-                {
-                    if (runtimeRulesWindow is { } same && runtimeRulesIdentity == identity)
-                    { same.ShowSettings(current); same.ShowSaved(preference); }
-                    runtimeRuleNotice = "";
-                    return;
-                }
-            }
+            var preference = await PendingRuntimeRuleChangeAsync(identity, currentLayout, preferences, Current);
+            if (preference is null || !Current()) return;
             // Something is left to write: the paused transaction needs the clock confirmed still.
             var pace = await Task.Run(() => runtimeRuleAccess.Pace(identity, currentLayout));
-            if (!Current() || Pending()) return;
+            if (!Current()) return;
             if (preferences.Read() != preference) return;
-            if (pace != GamePace.Paused) { Notice(L.GameSettingsUi.WaitingForPause); return; }
+            if (pace != GamePace.Paused) { ShowRuntimeRuleNotice(identity, L.GameSettingsUi.WaitingForPause); return; }
             writing = true; runtimeRulesChanging = true; ++ruleRevision; SetBusy(true, scanning: false); runtimeRulesWindow?.SetBusy(true);
             var result = await Task.Run(() => runtimeRuleAccess.Apply(identity, preference.Settings, preferences.ReceiptPath(identity), preference.ConvertExperience, true));
-            if (game != identity) return;
+            if (!IsActiveConnection(identity)) return;
             FollowRuntimeRuleResult(result);
             if (runtimeRulesWindow is { } applied && runtimeRulesIdentity == identity)
             { applied.ShowSettings(result.Snapshot.RuntimeRules); applied.ShowSaved(preference); }
-            Notice(string.Join(" ", new[] { L.GameSettingsUi.Reapplied($"{result.Converted}") }.Concat(RestoreNotices(result))));
+            ShowRuntimeRuleNotice(identity, string.Join(" ", new[] { L.GameSettingsUi.Reapplied($"{result.Converted}") }.Concat(RestoreNotices(result))));
         }
         catch (Exception error)
         {
+            if (!IsActiveConnection(identity)) return;
             runtimeRuleFailure = identity;
-            Notice(L.GameSettingsUi.AutomaticApplyFailed + error.Message + L.GameSettingsUi.RetryAfterRefresh);
+            ShowRuntimeRuleNotice(identity, L.GameSettingsUi.AutomaticApplyFailed + error.Message + L.GameSettingsUi.RetryAfterRefresh);
         }
         finally
         {

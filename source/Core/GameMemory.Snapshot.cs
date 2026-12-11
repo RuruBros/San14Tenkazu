@@ -8,6 +8,85 @@ internal static partial class GameMemory
     // unused slots, but only copy rows that are going to outlive the borrowed table.
     internal sealed class SnapshotReader(IntPtr handle, GameIdentity identity, GameLayout layout, SnapshotReadBuffers buffers)
     {
+        internal GameSnapshot Read(GameSnapshot? before, GameSessionObservation? session)
+        {
+            var cities = Cities();
+            var counties = Counties(cities.Length);
+            var (officers, officerById) = Officers();
+            var tiles = Tiles();
+            var (owners, tileCounties) = ReadTileMap(tiles, before?.TileOwners, before?.TileCounties);
+            byte[] terrainTypes = ReadTerrainMap(tiles, before?.Terrain);
+            var (castles, gateBuildings, facilities) = Buildings(tiles);
+            var landmarks = Landmarks(tiles);
+            var gates = Gates(gateBuildings);
+            var units = Units(tiles, tileCounties);
+            var militaryCaps = MilitaryCaps();
+            var (forces, forceRecords, corpsRecords, corpsForce, corpsLeaders) = Forces();
+            var items = Items();
+            var personalities = ReadPersonalities(handle, identity, layout);
+            PlayRecord? play = ReadPlayRecord(handle, identity);
+            IReadOnlySet<int>? dlcOfficers = identity.Verified ? ReadDlcOfficers(handle, identity) : null;
+            var (playerForce, demoFlag, date, hour) = State();
+            var (rules, originalAbilityTable) = ReadSettings();
+            return new GameSnapshot
+            {
+                Session = VerifySession(session),
+                OriginalAbilityTableVerified = originalAbilityTable,
+                RuntimeRules = rules,
+                Cities = cities,
+                Counties = counties,
+                Officers = officers,
+                CastleByCity = castles,
+                TileOwners = owners,
+                TileCounties = tileCounties,
+                Terrain = terrainTypes,
+                Forces = forces,
+                ForceRecords = forceRecords,
+                CorpsRecords = corpsRecords,
+                MilitaryCaps = militaryCaps,
+                CorpsForce = corpsForce,
+                CorpsLeaders = corpsLeaders,
+                OfficerById = officerById,
+                Units = units,
+                PlayerForce = playerForce,
+                DemoFlag = demoFlag,
+                Date = date,
+                Hour = hour,
+                Pace = before is not { Date: not null, Hour: >= 0 } || date is null || hour < 0 ? GamePace.Unknown
+                    : before.Date == date && before.Hour == hour ? GamePace.Paused : GamePace.Running,
+                Tribes = cities.Where(c => c.CityId > 0 && c.IsTribe).ToArray(),
+                Gates = gates,
+                Landmarks = landmarks,
+                Facilities = facilities,
+                Items = items,
+                Personalities = personalities.ToArray(),
+                Play = play,
+                DlcOfficers = dlcOfficers
+            };
+        }
+
+        private (RuntimeRuleSettings? Rules, bool OriginalAbilityTable) ReadSettings()
+        {
+            var readOnly = identity.DataProfile;
+            var runtimeProfile = RuntimeRuleBuildProfile.Find(identity);
+            var rules = identity.Verified || runtimeProfile is not null
+                ? RuntimeRulePatches.DetectFull((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, runtimeProfile)
+                : readOnly is not null ? null : RuntimeRuleSettings.Original;
+            bool originalAbilityTable = readOnly?.AbilityTable is { } table &&
+                ReadOriginalAbilityTable((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, table, runtimeProfile, rules);
+            return (rules, originalAbilityTable);
+        }
+
+        private GameSessionObservation? VerifySession(GameSessionObservation? session)
+        {
+            if (session is null) return null;
+            var after = RequirePlayingSession(identity);
+            if (session.Entries[2].Address != after.Entries[2].Address)
+                throw new GameSessionUnavailableException(after with { Phase = GameSessionPhase.Transition, Error = "Game session changed during snapshot read" });
+            if (identity.DataProfile is { } profile) RequireSnapshotRoot(handle, identity, layout, profile, after);
+            return after;
+        }
+
         private readonly ref struct Table(ReadOnlySpan<byte> bytes, ulong address, int stride, ulong vtable, string kind)
         {
             private readonly ReadOnlySpan<byte> data = bytes;

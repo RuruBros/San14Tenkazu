@@ -51,9 +51,7 @@ internal sealed partial class EditorWindow
         if (replaced) undoHistory.RemoveAll(h => h.Rule is null);
         layout = found;
         if (layoutRecovering)
-            status.Text = identity.DataProfile is not null
-                ? (writesAllowed ? L.Connection.ProfileEditing : L.Connection.ProfileReadOnly)
-                : (writesAllowed ? L.Connection.Ready : L.Connection.ReadyReadOnly);
+            status.Text = ConnectedStatus(identity);
         layoutRecovering = false;
         snapshot = data;
         map.SetSnapshot(data);
@@ -95,6 +93,13 @@ internal sealed partial class EditorWindow
         AutomaticNotice(session.WaitingMessage);
     }
 
+    private string ConnectedStatus(GameIdentity identity) => identity.DataProfile is not null
+        ? (writesAllowed ? L.Connection.ProfileEditing : L.Connection.ProfileReadOnly)
+        : (writesAllowed ? L.Connection.Ready : L.Connection.ReadyReadOnly);
+
+    private bool IsActiveConnection(GameIdentity identity) =>
+        !connectionClosed && !seasonClosing && !seasonDisconnecting && !layoutRecovering && game == identity;
+
     private async Task ConnectAsync()
     {
         if (connectionClosed || busy || automaticGameChecking && !automaticGameConnecting) return;
@@ -112,67 +117,20 @@ internal sealed partial class EditorWindow
             GameIdentity identity = await Task.Run(GameMemory.FindGame, token);
             attemptedIdentity = identity;
             var session = await Task.Run(() => GameMemory.RequirePlayingSession(identity), token);
+            token.ThrowIfCancellationRequested();
             ObserveSession(identity, session);
             string? executable = GameMemory.ExecutablePath(identity);
             StartFaceLibrary(executable);
-            if(!await DisconnectAsync(null))return;
+            if (!await DisconnectAsync(null)) return;
+            token.ThrowIfCancellationRequested();
             lists.TableDrafts.Clear();
             aiView?.DiscardDrafts();
-            status.Text = L.Connection.FindingData;
-            List<BasePointer> known = identity.Verified ? [] : builds.Pointers(identity.ExeHash);
-            GameLayout found = await Task.Run(() => GameMemory.Resolve(identity,
-                message => Dispatcher.InvokeAsync(() => status.Text = message), token, known), token);
-            if (!identity.Verified && found.Pointers.Count > 0)
-            {
-                if (found.Pointers.SequenceEqual(known)) AddLog(L.Connection.KnownPlaces);
-                else
-                {
-                    Keep(() => builds.Remember(identity.ExeHash, found.Pointers), L.Connection.PlacesNotSaved);
-                    AddLog(L.Connection.PlacesFound(found.Pointers.Count));
-                }
-            }
-            AddLog(L.Connection.Connected(identity.ProcessId, found.Tables.City, found.CountyCount, found.OfficerCount));
-            if (found.UnitCount == 0) AddLog(L.Connection.NoUnits);
-            SetOperationProgress(L.OperationProgress.Reading);
-            GameSnapshot data = await Task.Run(() => GameMemory.ReadSnapshot(identity, found), token);
-            if (data.Session is {} loadedSession) ObserveSession(identity, loadedSession);
-            countryNames = await Task.Run(() => GameMemory.ReadCountryNames(identity, found), token);
-            catalog = await Task.Run(() => GameMemory.ReadCatalog(identity, found), token);
-            await Task.Run(() => GameMemory.RequirePlayingSession(identity), token);
-            officerEditor.SetCatalog(catalog);
-            forceEditor.SetNames(countryNames, catalog);
-            if (catalog.Personalities.Length == 0 || catalog.Tactics.Length == 0) AddLog(L.Connection.NoNameLists);
-            var ranges = await Task.Run(() => EditorRangeEvidence.AtConnection(executable), token);
+            var found = await ResolveLayoutAsync(identity, token);
+            var data = await ReadConnectionDataAsync(identity, found, executable, token);
             token.ThrowIfCancellationRequested();
-            cityEditor.RangeEvidence = ranges.City;
-            formationEditor.RangeEvidence = ranges.Formation;
-            personalityEditor.RangeEvidence = ranges.Personality;
-            game = identity;
-            layout = found;
-            snapshot = data;
-            if (runtimeRulesWindow is { } rulesWindow)
-            {
-                bool preserve = rulesWindow.HasPendingChanges;
-                runtimeRulesIdentity = identity; rulesWindow.SetOffline(!RuntimeRuleBuildProfile.Supports(identity) && identity.DataProfile is not null);
-                rulesWindow.ShowSettings(data.RuntimeRules, preserve);
-                if (!preserve && runtimeRuleFile.For(identity).Read() is { } savedRules) rulesWindow.ShowSaved(savedRules, select: true);
-            }
-            layoutRecovering = false;
-            SelectEnvironmentProfile(identity);
-            if (GameCapabilities.Inspect(identity, GameFeature.Seasons).CanAttempt) AttachSeasons(identity);
-            map.SetSnapshot(data);
-            FillLists();
-            TrustBuild(identity, found, data);
-            if (aiView is not null) await aiView.RereadAsync();
-            if (connectionClosed) return;
-            liveTimer.Start();
-            status.Text = identity.DataProfile is not null ? (writesAllowed ? L.Connection.ProfileEditing : L.Connection.ProfileReadOnly) : writesAllowed ? L.Connection.Ready
-                : L.Connection.ReadyReadOnly;
-            AddLog(status.Text);
-            if (found.State == 0) AddLog(L.Connection.NoGameState);
-            demoNoticed = false;
-            ObservePlayerForce(data);
+            await ActivateConnectionAsync(identity, found, data);
         }
+        catch (Exception) when (connectionClosed) { return; }
         catch (GameSessionUnavailableException ex)
         {
             connectionWaitingForSession = true;
@@ -182,17 +140,20 @@ internal sealed partial class EditorWindow
                 if (game == observed && snapshot is not null) await HandleSessionUnavailableAsync(observed, ex.Observation);
                 else await WaitForSessionAsync(observed, ex.Observation);
             }
+            return;
         }
         catch (OperationCanceledException)
         {
             status.Text = L.Connection.SearchCancelled;
             AddLog(status.Text);
+            return;
         }
         catch (Exception ex)
         {
             await DisconnectAsync(null);
             if (automaticGameConnecting) AutomaticNotice(L.AutomaticSettings.Failed + " " + ex.Message);
             else ReportError(ex);
+            return;
         }
         finally
         {
@@ -200,17 +161,98 @@ internal sealed partial class EditorWindow
             scanCancellation = null;
             SetBusy(false, scanning: false);
         }
-        // The game builds its AI trees anew from its file when it starts: the numbers kept go in again.
-        bool Connected() => !connectionClosed && game is not null && !layoutRecovering;
-        if (Connected()) await ReapplyAiAsync();
-        if (Connected()) await ReapplyRuntimeRulesAsync(retry: true);
-        if (Connected()) await ReapplyEnvironmentAsync(retry: true);
-        if (Connected()) { ruleTimer.Start(); await PollRulesAsync(); }
+        if (attemptedIdentity is { } connected)
+            await ReapplyConnectionSettingsAsync(connected, retry: true, initial: true);
+    }
+
+    private async Task<GameLayout> ResolveLayoutAsync(GameIdentity identity, CancellationToken token)
+    {
+        status.Text = L.Connection.FindingData;
+        List<BasePointer> known = identity.Verified ? [] : builds.Pointers(identity.ExeHash);
+        GameLayout found = await Task.Run(() => GameMemory.Resolve(identity,
+            message => Dispatcher.InvokeAsync(() => status.Text = message), token, known), token);
+        token.ThrowIfCancellationRequested();
+        if (!identity.Verified && found.Pointers.Count > 0)
+        {
+            if (found.Pointers.SequenceEqual(known)) AddLog(L.Connection.KnownPlaces);
+            else
+            {
+                Keep(() => builds.Remember(identity.ExeHash, found.Pointers), L.Connection.PlacesNotSaved);
+                AddLog(L.Connection.PlacesFound(found.Pointers.Count));
+            }
+        }
+        AddLog(L.Connection.Connected(identity.ProcessId, found.Tables.City, found.CountyCount, found.OfficerCount));
+        if (found.UnitCount == 0) AddLog(L.Connection.NoUnits);
+        return found;
+    }
+
+    private async Task<GameSnapshot> ReadConnectionDataAsync(GameIdentity identity, GameLayout found,
+        string? executable, CancellationToken token)
+    {
+        SetOperationProgress(L.OperationProgress.Reading);
+        GameSnapshot data = await Task.Run(() => GameMemory.ReadSnapshot(identity, found), token);
+        token.ThrowIfCancellationRequested();
+        if (data.Session is {} loadedSession) ObserveSession(identity, loadedSession);
+        var names = await Task.Run(() => GameMemory.ReadCountryNames(identity, found), token);
+        var loadedCatalog = await Task.Run(() => GameMemory.ReadCatalog(identity, found), token);
+        await Task.Run(() => GameMemory.RequirePlayingSession(identity), token);
+        var ranges = await Task.Run(() => EditorRangeEvidence.AtConnection(executable), token);
+        token.ThrowIfCancellationRequested();
+        cityEditor.RangeEvidence = ranges.City;
+        formationEditor.RangeEvidence = ranges.Formation;
+        personalityEditor.RangeEvidence = ranges.Personality;
+        countryNames = names;
+        catalog = loadedCatalog;
+        officerEditor.SetCatalog(catalog);
+        forceEditor.SetNames(countryNames, catalog);
+        if (catalog.Personalities.Length == 0 || catalog.Tactics.Length == 0) AddLog(L.Connection.NoNameLists);
+        return data;
+    }
+
+    private async Task ActivateConnectionAsync(GameIdentity identity, GameLayout found, GameSnapshot data)
+    {
+        game = identity;
+        layout = found;
+        snapshot = data;
+        if (runtimeRulesWindow is { } rulesWindow)
+        {
+            bool preserve = rulesWindow.HasPendingChanges;
+            runtimeRulesIdentity = identity; rulesWindow.SetOffline(!RuntimeRuleBuildProfile.Supports(identity) && identity.DataProfile is not null);
+            rulesWindow.ShowSettings(data.RuntimeRules, preserve);
+            if (!preserve && runtimeRuleFile.For(identity).Read() is { } savedRules) rulesWindow.ShowSaved(savedRules, select: true);
+        }
+        layoutRecovering = false;
+        SelectEnvironmentProfile(identity);
+        if (GameCapabilities.Inspect(identity, GameFeature.Seasons).CanAttempt) AttachSeasons(identity);
+        map.SetSnapshot(data);
+        FillLists();
+        TrustBuild(identity, found, data);
+        if (aiView is not null) await aiView.RereadAsync();
+        if (!IsActiveConnection(identity)) return;
+        liveTimer.Start();
+        status.Text = ConnectedStatus(identity);
+        AddLog(status.Text);
+        if (found.State == 0) AddLog(L.Connection.NoGameState);
+        demoNoticed = false;
+        ObservePlayerForce(data);
+    }
+
+    // A close, disconnect or session change can run between any two awaits.
+    private async Task ReapplyConnectionSettingsAsync(GameIdentity identity, bool retry, bool initial = false)
+    {
+        if (initial && IsActiveConnection(identity)) await ReapplyAiAsync();
+        if (IsActiveConnection(identity)) await ReapplyRuntimeRulesAsync(retry);
+        if (IsActiveConnection(identity)) await ReapplyEnvironmentAsync(retry);
+        if (initial && IsActiveConnection(identity))
+        {
+            ruleTimer.Start();
+            await PollRulesAsync();
+        }
     }
 
     private async Task ReloadAsync()
     {
-        if (busy || game is null || layout is null) return;
+        if (connectionClosed || busy || game is null || layout is null) return;
         if (!ConfirmDiscard()) return;
         GameIdentity identity = game.Value;
         GameLayout found = layout;
@@ -220,7 +262,10 @@ internal sealed partial class EditorWindow
         {
             if (identity.Verified || identity.DataProfile is not null)
                 found = await Task.Run(() => GameMemory.ReadCurrentLayout(identity));
-            snapshot = await Task.Run(() => GameMemory.ReadSnapshot(identity, found));
+            if (connectionClosed || game != identity) return;
+            var data = await Task.Run(() => GameMemory.ReadSnapshot(identity, found));
+            if (connectionClosed || game != identity) return;
+            snapshot = data;
             if (!layout.SameStorage(found)) undoHistory.RemoveAll(h => h.Rule is null);
             layout = found;
             layoutRecovering = false;
@@ -230,9 +275,11 @@ internal sealed partial class EditorWindow
             FillLists();
             ReopenEditor();
             if (aiView is not null) await aiView.RereadAsync();
+            if (!IsActiveConnection(identity)) return;
             status.Text = L.Connection.Reread;
             ObservePlayerForce(snapshot);
         }
+        catch (Exception) when (connectionClosed || game != identity) { return; }
         catch (GameSessionUnavailableException ex)
         {
             await HandleSessionUnavailableAsync(identity, ex.Observation);
@@ -243,8 +290,7 @@ internal sealed partial class EditorWindow
             ReportError(ex);
         }
         finally { SetBusy(false, scanning: false); }
-        if (game == identity) await ReapplyRuntimeRulesAsync(retry: true);
-        if (game == identity) await ReapplyEnvironmentAsync(retry: true);
+        await ReapplyConnectionSettingsAsync(identity, retry: true);
     }
 
     // Keeps the map and the current values live while the game runs.
@@ -303,8 +349,7 @@ internal sealed partial class EditorWindow
         }
         if (connectionClosed) return;
         if (replaced) AddLog(L.Connection.WorldReplaced);
-        if (game == identity) await ReapplyRuntimeRulesAsync(retry: replaced);
-        if (game == identity) await ReapplyEnvironmentAsync(retry: replaced);
+        await ReapplyConnectionSettingsAsync(identity, retry: replaced);
     }
 
     private async Task<bool> DisconnectAsync(string? message)
