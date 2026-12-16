@@ -373,7 +373,7 @@ internal sealed class GpuMap : IDisposable
     internal void DrawBorders(MapShaders shaders, MapShaders.Camera camera, byte[]? owners, ushort[]? counties, System.Drawing.Color[]? palette = null, byte[]? terrain = null)
         => Direct3D((dc, target) => shaders.DrawBorders(dc, target, camera, owners, counties, palette, terrain));
 
-    internal bool Present()
+    internal bool Present(bool prepareNext = true)
     {
         if (!Pending || !recordingReady || Lost || back?.Texture is null) return false;
         long presentAt = Stopwatch.GetTimestamp();
@@ -407,7 +407,7 @@ internal sealed class GpuMap : IDisposable
             front = completed; back = null;
             ImageChanged?.Invoke();
             if (previous is not null) spareTargets.Add(previous);
-            PrepareFrameTarget();
+            if (prepareNext) PrepareFrameTarget();
             frontReady = true;
             pending = false;
             PresentedFrames++;
@@ -543,7 +543,7 @@ internal sealed class D2DCanvas : IGpuMapCanvas, IDisposable
     {
         dpi = dotsPerInch;
         viewport = new W.Rect(0, 0, pixelWidth * 96.0 / dpi, pixelHeight * 96.0 / dpi);
-        BitmapUploads = GeometryBuilds = Culled = SpriteBuilds = SpriteDraws = 0;
+        BitmapUploads = GeometryBuilds = Culled = SpriteBuilds = SpriteDraws = PanSpriteDraws = 0;
         now = clock.Elapsed.TotalSeconds;
         transforms.Clear();
         transform = Matrix3x2.Identity;
@@ -575,7 +575,7 @@ internal sealed class D2DCanvas : IGpuMapCanvas, IDisposable
         Sweep(labels, 30, l => l.Bitmap.Dispose());
         Sweep(tints, 30, e => e.Dispose());
         Sweep(shadows, 30, e => e.Dispose());
-        Sweep(sprites, 30, e => e.Commands.Dispose());
+        Sweep(sprites, 30, ReleaseSprite);
     }
 
     private void Sweep<TKey, TValue>(Dictionary<TKey, TValue> cache, double seconds, Action<TValue> release) where TKey : notnull where TValue : IUsed
@@ -1220,59 +1220,146 @@ internal sealed class D2DCanvas : IGpuMapCanvas, IDisposable
     {
         internal readonly ID2D1CommandList Commands = commands;
         internal readonly bool Complete = complete;
+        internal ID2D1Bitmap1? Preview;
+        internal W.Rect Bounds;
+        internal int Bytes;
         public double Used { get; set; }
     }
     private readonly Dictionary<MapSprite, SpriteEntry> sprites = new(ReferenceEqualityComparer.Instance);
     internal int SpriteBuilds { get; private set; }
     internal int SpriteDraws { get; private set; }
 
-    public void DrawSprite(MapSprite sprite, W.Point origin)
+    internal int PanSpriteDraws { get; private set; }
+
+    // Only a fixed-scale pan can reuse rasterized portraits. Stationary and zoom frames
+    // still draw the original vectors at the exact fractional screen position.
+    private const int PreviewBudget = 48 * 1024 * 1024;
+    internal int PanSpriteBytes { get; private set; }
+
+    // Warm only after visible uploads. A cold pan falls back to vectors without
+    // synchronously building a texture for every unit on the first pointer move.
+    internal void PreparePanSprites()
+    {
+        foreach (var entry in sprites.Values)
+            if (entry.Preview is not null && entry.Used != now) ReleasePreview(entry);
+        if (Deferred) return;
+        foreach (var (sprite, entry) in sprites)
+        {
+            if (entry.Used != now || !entry.Complete || entry.Preview is not null) continue;
+            PreparePreview(entry, sprite.Bounds);
+            if (Deferred) break;
+        }
+    }
+
+    private void ReleasePreview(SpriteEntry entry)
+    {
+        entry.Preview?.Dispose();
+        entry.Preview = null;
+        PanSpriteBytes -= entry.Bytes;
+        entry.Bytes = 0;
+    }
+
+    private void ReleaseSprite(SpriteEntry entry)
+    {
+        entry.Commands.Dispose();
+        ReleasePreview(entry);
+    }
+
+    private void PreparePreview(SpriteEntry entry, W.Rect bounds)
+    {
+        // Two samples per axis retain subpixel motion around the thin troop rings.
+        float pixels = dpi * 2 / 96;
+        int width = (int)Math.Ceiling(bounds.Width * pixels), height = (int)Math.Ceiling(bounds.Height * pixels);
+        if (width is < 1 or > 512 || height is < 1 or > 512) return;
+        int bytes = width * height * 4;
+        if (PanSpriteBytes + bytes > PreviewBudget) return;
+        if (!MayUpload(true)) return;
+        long started = Stopwatch.GetTimestamp();
+        var bitmap = spriteContext.CreateBitmap(new SizeI(width, height), IntPtr.Zero, 0,
+            new BitmapProperties1(Premultiplied, 96, 96, BitmapOptions.Target));
+        try
+        {
+            spriteContext.Target = bitmap;
+            spriteContext.Transform = Matrix3x2.CreateTranslation((float)-bounds.X, (float)-bounds.Y);
+            spriteContext.SetDpi(dpi * 2, dpi * 2);
+            spriteContext.BeginDraw();
+            try
+            {
+                spriteContext.Clear(new Color4(0, 0, 0, 0));
+                spriteContext.DrawImage(entry.Commands);
+            }
+            finally { spriteContext.EndDraw().CheckError(); }
+        }
+        catch { bitmap.Dispose(); throw; }
+        finally { spriteContext.Target = null; }
+        entry.Preview = bitmap;
+        entry.Bounds = new W.Rect(bounds.X, bounds.Y, width / pixels, height / pixels);
+        entry.Bytes = bytes;
+        PanSpriteBytes += bytes;
+        uploadSpent += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    }
+
+    private SpriteEntry RecordSprite(MapSprite sprite)
+    {
+        // Record vectors once. A command list keeps native antialiasing at the actual position/DPI.
+        var list = spriteContext.CreateCommandList();
+        int deferredAt = deferredUploads;
+        ID2D1DeviceContext previous = context;
+        Matrix3x2 previousTransform = transform;
+        W.Rect previousViewport = viewport;
+        try
+        {
+            // A portrait brush can generate mipmaps while these commands are being recorded.
+            // Each BeginDraw/EndDraw pair must own a separate context and target.
+            context = spriteContext; transform = Matrix3x2.Identity;
+            viewport = sprite.Bounds;
+            spriteContext.Target = list; spriteContext.Transform = Matrix3x2.Identity;
+            spriteContext.SetDpi(dpi, dpi);
+            spriteContext.AntialiasMode = AntialiasMode.PerPrimitive;
+            spriteContext.TextAntialiasMode = TextAntialiasMode.Grayscale;
+            spriteContext.BeginDraw();
+            try { sprite.Drawing.Play(this); }
+            finally { spriteContext.EndDraw().CheckError(); }
+            list.Close().CheckError();
+        }
+        catch { list.Dispose(); throw; }
+        finally
+        {
+            spriteContext.Target = null;
+            context = previous; transform = previousTransform; viewport = previousViewport;
+        }
+        // Never retain a permanently empty portrait after a deferred upload.
+        return new(list, deferredUploads == deferredAt);
+    }
+
+    public void DrawSprite(MapSprite sprite, W.Point origin) => DrawSprite(sprite, origin, SpriteRendering.Vector);
+
+    internal void DrawSprite(MapSprite sprite, W.Point origin, SpriteRendering mode)
     {
         W.Rect area = sprite.Bounds; area.Offset(origin.X, origin.Y);
         if (!Visible(area)) return;
         if (!sprites.TryGetValue(sprite, out var entry) || !entry.Complete)
         {
-            // Record vectors once. A command list keeps native antialiasing at the actual position/DPI.
-            var list = spriteContext.CreateCommandList();
-            int deferredAt = deferredUploads;
-            ID2D1DeviceContext previous = context;
-            Matrix3x2 previousTransform = transform;
-            W.Rect previousViewport = viewport;
-            try
-            {
-                // A portrait brush can generate mipmaps while these commands are being recorded.
-                // Each BeginDraw/EndDraw pair must own a separate context and target.
-                context = spriteContext; transform = Matrix3x2.Identity;
-                viewport = sprite.Bounds;
-                spriteContext.Target = list; spriteContext.Transform = Matrix3x2.Identity;
-                spriteContext.SetDpi(dpi, dpi);
-                spriteContext.AntialiasMode = AntialiasMode.PerPrimitive;
-                spriteContext.TextAntialiasMode = TextAntialiasMode.Grayscale;
-                spriteContext.BeginDraw();
-                try { sprite.Drawing.Play(this); }
-                finally { spriteContext.EndDraw().CheckError(); }
-                list.Close().CheckError();
-            }
-            catch { list.Dispose(); throw; }
-            finally
-            {
-                spriteContext.Target = null;
-                context = previous; transform = previousTransform; viewport = previousViewport;
-            }
-            entry?.Commands.Dispose();
+            SpriteEntry replacement = RecordSprite(sprite);
+            if (entry is not null) ReleaseSprite(entry);
             if (entry is null && sprites.Count >= 1024)
             {
                 MapSprite? oldest = null; double used = double.PositiveInfinity;
                 foreach (var pair in sprites) if (pair.Value.Used < used) { used = pair.Value.Used; oldest = pair.Key; }
-                if (oldest is not null) { sprites[oldest].Commands.Dispose(); sprites.Remove(oldest); }
+                if (oldest is not null) { ReleaseSprite(sprites[oldest]); sprites.Remove(oldest); }
             }
-            // An upload postponed by this frame's budget must be retried, rather than cached as
-            // a permanently missing portrait. Deferred requests another frame from MapSurface.
-            sprites[sprite] = entry = new(list, deferredUploads == deferredAt);
+            sprites[sprite] = entry = replacement;
             SpriteBuilds++;
         }
         entry.Used = now;
-        context.DrawImage(entry.Commands, new Vector2((float)origin.X, (float)origin.Y));
+        if (mode == SpriteRendering.Pan && entry.Preview is { } preview)
+        {
+            PanSpriteDraws++;
+            var target = entry.Bounds;
+            target.Offset(origin.X, origin.Y);
+            context.DrawBitmap(preview, Rect(target), 1, InterpolationMode.MultiSampleLinear, null, null);
+        }
+        else context.DrawImage(entry.Commands, new Vector2((float)origin.X, (float)origin.Y));
         SpriteDraws++;
     }
 
@@ -1282,7 +1369,7 @@ internal sealed class D2DCanvas : IGpuMapCanvas, IDisposable
         foreach (BitmapEntry entry in bitmaps.Values) entry.Dispose();
         foreach (BitmapEntry entry in tints.Values) entry.Dispose();
         foreach (BitmapEntry entry in shadows.Values) entry.Dispose();
-        foreach (SpriteEntry entry in sprites.Values) entry.Commands.Dispose();
+        foreach (SpriteEntry entry in sprites.Values) ReleaseSprite(entry);
         foreach (LabelEntry entry in labels.Values) entry.Bitmap.Dispose();
         foreach (GeometryEntry entry in geometries.Values) entry.Geometry.Dispose();
         foreach (LayoutEntry entry in layouts.Values) entry.Layout.Dispose();

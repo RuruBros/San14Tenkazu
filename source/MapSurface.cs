@@ -323,7 +323,9 @@ internal sealed partial class MapSurface : WC.Grid
         gpuImage.Width = width / dpi.DpiScaleX;
         gpuImage.Height = height / dpi.DpiScaleY;
         gpu.Resize(width, height, (float)(96 * dpi.DpiScaleX));
-        if (!inGpuComposition) PublishGpuFrame();
+        // A ready image can join this WPF batch. Reacquire the previous target for writing
+        // only on the dispatcher, after WPF has finished the composition callback.
+        PublishGpuFrame();
         if (gpu.Pending && !gpu.Lost)
         {
             return;
@@ -338,6 +340,8 @@ internal sealed partial class MapSurface : WC.Grid
         double viewAt = Now;
         long preparedAt = Stopwatch.GetTimestamp();
         gpuFrame.Reset();
+        gpuFrame.Sprites = dragged || velocity != default ? SpriteRendering.Pan
+            : IsMoving ? SpriteRendering.Vector : SpriteRendering.PreparePan;
         DrawGpuFrame(gpuFrame);
         LastPrepareMs = Stopwatch.GetElapsedTime(preparedAt).TotalMilliseconds;
         if (gpu.RenderAsync(gpuFrame))
@@ -359,7 +363,7 @@ internal sealed partial class MapSurface : WC.Grid
     private void PublishGpuFrame()
     {
         if (IsLoaded && publishedComposition == lastGpuFrame) return;
-        if (gpu?.Present() != true) return;
+        if (gpu?.Present(prepareNext: !inGpuComposition) != true) return;
         publishedComposition = lastGpuFrame;
         presentedView = submittedView;
         presentedTransform = submittedTransform;

@@ -20,6 +20,67 @@ internal static partial class RenderChecks
 
     // Run USER32's real caption move loop and replay native position updates on our own HWND.
     // This measures WPF handling in that nested loop without synthetic global pointer input.
+    private static (object Summary, double ExitedAt) ReplayCaptionMove(W.Window host, string phase,
+        GpuMap? gpu, Stopwatch watch, List<object> events)
+    {
+        var source = (WInterop.HwndSource)W.PresentationSource.FromVisual(host);
+        int enters = 0, exits = 0, moves = 0, sizes = 0;
+        var gaps = new List<double>();
+        double lastMove = -1, exitedAt = -1;
+        using var ended = new ManualResetEventSlim();
+        WInterop.HwndSourceHook hook = (IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) =>
+        {
+            double at = watch.Elapsed.TotalMilliseconds;
+            if (message == 0x231) enters++;
+            if (message == 0x232) { exits++; exitedAt = at; ended.Set(); }
+            if (message == 3)
+            {
+                if (lastMove >= 0) gaps.Add(at - lastMove);
+                lastMove = at;
+                moves++;
+            }
+            if (message == 5) sizes++;
+            if (message is 3 or 5 or 0x231 or 0x232)
+                events.Add(new { phase, at, message, host.Left, host.Top, gpuPending = gpu?.Pending, copyWaitMs = gpu?.LastCopyWait });
+            return IntPtr.Zero;
+        };
+        source.AddHook(hook);
+        int frames = gpu?.PresentedFrames ?? 0;
+        IntPtr handle = source.Handle;
+        var calls = new List<double>();
+        double atStart = watch.Elapsed.TotalMilliseconds;
+        Task input = Task.Run(() =>
+        {
+            if (ended.Wait(150)) return;
+            try
+            {
+                for (int i = 0; i < 180; i++)
+                {
+                    long at = Stopwatch.GetTimestamp();
+                    if (!MoveSetWindowPos(handle, IntPtr.Zero, 20 + (i < 90 ? i + 1 : 180 - i), 20, 0, 0, 0x15))
+                        throw new System.ComponentModel.Win32Exception();
+                    calls.Add(Stopwatch.GetElapsedTime(at).TotalMilliseconds);
+                    if (ended.Wait(16)) break;
+                }
+            }
+            finally { if (!ended.IsSet) MovePostMessage(handle, 0x100, (IntPtr)0x0D, (IntPtr)1); }
+        });
+        try { MoveSendMessage(source.Handle, 0x112, (IntPtr)0xF010, IntPtr.Zero); input.GetAwaiter().GetResult(); }
+        finally { source.RemoveHook(hook); }
+        Require(enters == 1 && exits == 1 && moves >= 150 && lastMove <= exitedAt && sizes == 0 && calls.Count > 0,
+            $"Native move interrupted or resized (enters={enters}, exits={exits}, moves={moves}, sizes={sizes})");
+        gaps.Sort();
+        calls.Sort();
+        var summary = new { phase, enters, exits, moves, sizes, exitedAt,
+            elapsedMs = watch.Elapsed.TotalMilliseconds - atStart,
+            meanGapMs = gaps.Count == 0 ? 0 : gaps.Average(),
+            p95GapMs = gaps.Count == 0 ? 0 : gaps[(int)(gaps.Count * .95)],
+            maxGapMs = gaps.Count == 0 ? 0 : gaps[^1],
+            positionMeanMs = calls.Average(), positionP95Ms = calls[(int)(calls.Count * .95)], positionMaxMs = calls[^1],
+            presented = (gpu?.PresentedFrames ?? 0) - frames };
+        return (summary, exitedAt);
+    }
+
     private static void CheckWindowMove(string output, bool expectResponsive)
     {
         Directory.CreateDirectory(output);
@@ -60,68 +121,19 @@ internal static partial class RenderChecks
             phase = name;
             host.Activate();
             Pump(.3);
-            var source = (WInterop.HwndSource)W.PresentationSource.FromVisual(host);
-            int enters = 0, exits = 0, moves = 0, sizes = 0;
-            var gaps = new List<double>();
-            double lastMove = -1;
-            WInterop.HwndSourceHook hook = (IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled) =>
-            {
-                double at = watch.Elapsed.TotalMilliseconds;
-                if (message == 0x231) enters++;
-                if (message == 0x232) exits++;
-                if (message == 3)
-                {
-                    if (lastMove >= 0) gaps.Add(at - lastMove);
-                    lastMove = at;
-                    moves++;
-                }
-                if (message == 5) sizes++;
-                if (message is 3 or 5 or 0x231 or 0x232)
-                    events.Add(new { phase, at, message, host.Left, host.Top, gpuPending = gpu?.Pending, copyWaitMs = gpu?.LastCopyWait });
-                return IntPtr.Zero;
-            };
-            source.AddHook(hook);
             host.Dispatcher.Hooks.OperationStarted += started;
             host.Dispatcher.Hooks.OperationCompleted += completed;
-            int frames = gpu?.PresentedFrames ?? 0;
-            IntPtr handle = source.Handle;
-            var calls = new List<double>();
-            double atStart = watch.Elapsed.TotalMilliseconds;
-            Task input = Task.Run(() =>
+            try
             {
-                Thread.Sleep(150);
-                try
-                {
-                    for (int i = 0; i < 180; i++)
-                    {
-                        long at = Stopwatch.GetTimestamp();
-                        if (!MoveSetWindowPos(handle, IntPtr.Zero, 20 + (i < 90 ? i + 1 : 180 - i), 20, 0, 0, 0x15))
-                            throw new System.ComponentModel.Win32Exception();
-                        calls.Add(Stopwatch.GetElapsedTime(at).TotalMilliseconds);
-                        Thread.Sleep(16);
-                    }
-                }
-                finally { MovePostMessage(handle, 0x100, (IntPtr)0x0D, (IntPtr)1); }
-            });
-            try { MoveSendMessage(source.Handle, 0x112, (IntPtr)0xF010, IntPtr.Zero); input.GetAwaiter().GetResult(); }
+                var move = ReplayCaptionMove(host, phase, gpu, watch, events);
+                summaries.Add(move.Summary);
+                Console.WriteLine(JsonSerializer.Serialize(move.Summary));
+            }
             finally
             {
-                source.RemoveHook(hook);
                 host.Dispatcher.Hooks.OperationStarted -= started;
                 host.Dispatcher.Hooks.OperationCompleted -= completed;
             }
-            gaps.Sort();
-            calls.Sort();
-            var summary = new { phase, enters, exits, moves, sizes,
-                elapsedMs = watch.Elapsed.TotalMilliseconds - atStart,
-                meanGapMs = gaps.Count == 0 ? 0 : gaps.Average(),
-                p95GapMs = gaps.Count == 0 ? 0 : gaps[(int)(gaps.Count * .95)],
-                maxGapMs = gaps.Count == 0 ? 0 : gaps[^1],
-                positionMeanMs = calls.Average(), positionP95Ms = calls[(int)(calls.Count * .95)], positionMaxMs = calls[^1],
-                presented = (gpu?.PresentedFrames ?? 0) - frames };
-            summaries.Add(summary);
-            Console.WriteLine(JsonSerializer.Serialize(summary));
-            Require(enters == 1 && exits == 1 && moves >= 150 && sizes == 0, "Native caption movement was not exercised without resizing");
         }
         var empty = new W.Window { Content = new WC.TextBlock { Text = "Native move control" },
             Width = 1280, Height = 800, Left = 20, Top = 20, ShowInTaskbar = false, Title = "천하도 창 이동 기준 검사" };

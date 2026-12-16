@@ -216,7 +216,8 @@ internal static partial class RenderChecks
                 for (int channel = 0; channel < 4; channel++) delta = Math.Max(delta, Math.Abs(actual[pixel + channel] - expected[pixel + channel]));
                 maximum = Math.Max(maximum, delta); if (delta > 0) changed++;
             }
-            spriteResults.Add(new { dpi, radius, portrait, error, maximum, changed });
+            double panError = CheckPanSprite(gpu, sprite, p, coldPixels);
+            spriteResults.Add(new { dpi, radius, portrait, error, maximum, changed, panError });
             if (maximum > 1 || changed > 10)
             {
                 void Save(byte[] pixels, string name)
@@ -248,8 +249,52 @@ internal static partial class RenderChecks
         Require(readyOnUi == 0, "GPU completion wait ran on the UI thread");
         File.WriteAllText(Path.Combine(output, "frames.json"), JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
         File.WriteAllText(Path.Combine(output, "summary.json"), JsonSerializer.Serialize(new { frames = results.Count,
-            uiThread, gpu.RenderThreadId, gpu.Lost, panPixelComparisons = 20, panReused, panMembershipChanges, snapshotReuse = true, workerResize = true, spritePixelComparisons = 12, deferredPortraitComparisons = 6 }, new JsonSerializerOptions { WriteIndented = true }));
+            uiThread, gpu.RenderThreadId, gpu.Lost, panPixelComparisons = 20, panReused, panMembershipChanges, snapshotReuse = true, workerResize = true, spritePixelComparisons = 12, panSpriteComparisons = 12, deferredPortraitComparisons = 6 }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine("PASS render worker, pan layout pixels/invalidation and 12 sprite/DPI comparisons");
         ((GpuMap?)fields.GetField("gpu", Hidden)!.GetValue(map))?.Dispose();
+    }
+
+    private static double CheckPanSprite(GpuMap gpu, MapSprite sprite, W.Point point, byte[] reference)
+    {
+        var frame = new MapDrawList(2);
+        byte[] Draw(SpriteRendering mode, bool exhaust = false, bool visible = true)
+        {
+            frame.Reset();
+            frame.Sprites = mode;
+            frame.Clear(WM.Colors.Black);
+            if (visible) frame.DrawSprite(sprite, point);
+            Require(gpu.Render(canvas =>
+            {
+                if (exhaust) typeof(D2DCanvas).GetField("uploadSpent", Hidden)!.SetValue(canvas, 6.0);
+                frame.Play(canvas);
+            }), "Pan sprite frame was not submitted");
+            Finish(gpu);
+            return ReadPixels(gpu, 160, 160);
+        }
+
+        Require(Draw(SpriteRendering.PreparePan, exhaust: true).SequenceEqual(reference) && gpu.Canvas.Deferred,
+            "A deferred pan texture changed the stationary portrait");
+        Require(Draw(SpriteRendering.Pan).SequenceEqual(reference) && gpu.Canvas.PanSpriteDraws == 0,
+            "A pan with a cold cache did not immediately use the original vectors");
+        Require(Draw(SpriteRendering.PreparePan).SequenceEqual(reference) && gpu.Canvas.PanSpriteBytes > 0,
+            "Preparing a pan failed or changed the stationary portrait");
+        byte[] moving = Draw(SpriteRendering.Pan);
+        Require(gpu.Canvas.PanSpriteDraws == 1, "A warm pan replayed the portrait vectors");
+        int pixels = 0;
+        long difference = 0;
+        for (int i = 0; i < moving.Length; i += 4)
+        {
+            if ((reference[i] | reference[i + 1] | reference[i + 2] | moving[i] | moving[i + 1] | moving[i + 2]) == 0) continue;
+            pixels++;
+            for (int c = 0; c < 3; c++) difference += Math.Abs(reference[i + c] - moving[i + c]);
+        }
+        Require(pixels > 0, "Pan sprite comparison was empty");
+        double error = difference / (3.0 * pixels);
+        Console.WriteLine(JsonSerializer.Serialize(new { scenario = "pan-sprite", pixels, error, gpu.Canvas.PanSpriteBytes }));
+        Require(error < 10, "Pan portrait or troop ring no longer matches the original");
+        Require(Draw(SpriteRendering.Vector).SequenceEqual(reference), "Pan changed the settled vector result");
+        Draw(SpriteRendering.PreparePan, visible: false);
+        Require(gpu.Canvas.PanSpriteBytes == 0, "Hidden portraits retained pan textures after settling");
+        return error;
     }
 }

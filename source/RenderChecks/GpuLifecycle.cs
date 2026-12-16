@@ -14,7 +14,9 @@ internal static partial class RenderChecks
         using GpuMap gpu = GpuMap.TryCreate(useGpuFence: useGpuFence) ?? throw new InvalidOperationException("GPU renderer unavailable");
         gpu.Resize(128, 128, 96);
         Require(gpu.Render(canvas => canvas.Clear(WM.Colors.Red)), "Initial frame was not submitted");
-        Finish(gpu);
+        Finish(gpu, prepareNext: false);
+        Require(!gpu.HasFrameTarget, "Composition publication acquired a write target during the WPF callback");
+        Require(gpu.PrepareFrameTarget(), "Dispatcher could not acquire the next frame target after publication");
 
         // The real WPF compositor's write event, held unavailable to exercise TryLock's timeout path.
         var available = (ManualResetEvent)typeof(System.Windows.Interop.D3DImage).GetField("_canWriteEvent", Hidden)!.GetValue(gpu.Image)!;

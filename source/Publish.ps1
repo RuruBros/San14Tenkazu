@@ -122,6 +122,7 @@ try {
     if ($VerifyComposition) {
         Invoke-Check @('--window-move', '--expect-responsive', (Join-Path $taskArtifacts 'publish-window-move')) 'publish-window-move.log'
         Invoke-Check @('--drag', (Join-Path $taskArtifacts 'publish-drag')) 'publish-drag.log'
+        Invoke-Check @('--move-drag', (Join-Path $taskArtifacts 'publish-move-drag')) 'publish-move-drag.log'
         Invoke-Check @('--swipe', (Join-Path $taskArtifacts 'publish-swipe')) 'publish-swipe.log'
         Invoke-Check @('--zoom', (Join-Path $taskArtifacts 'publish-zoom')) 'publish-zoom.log'
         Invoke-Check @('--motion', (Join-Path $taskArtifacts 'publish-motion')) 'publish-motion.log'

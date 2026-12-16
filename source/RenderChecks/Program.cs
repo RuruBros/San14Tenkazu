@@ -134,6 +134,7 @@ internal static partial class RenderChecks
             if (args.Contains("--focus")) { CheckFocus(args.FirstOrDefault(a => !a.StartsWith("--")) ?? "source/RenderChecks/artifacts/focus"); return 0; }
             if (args.Contains("--coast")) { CheckCoast(); return 0; }
             if (args.Contains("--swipe")) { CheckDrag(args.FirstOrDefault(a => !a.StartsWith("--")) ?? "source/RenderChecks/artifacts/swipe", true); return 0; }
+            if (args.Contains("--move-drag")) { CheckDrag(args.FirstOrDefault(a => !a.StartsWith("--")) ?? "source/RenderChecks/artifacts/move-drag", moveFirst: true); return 0; }
             if (args.Contains("--drag")) { CheckDrag(args.FirstOrDefault(a => !a.StartsWith("--")) ?? "source/RenderChecks/artifacts/drag", liveScene: args.Contains("--live-scene")); return 0; }
             if (args.Contains("--zoom")) { CheckDrag(args.FirstOrDefault(a => !a.StartsWith("--")) ?? "source/RenderChecks/artifacts/zoom", zoomReplay: true, liveScene: args.Contains("--live-scene"), capture: args.Contains("--capture")); return 0; }
             if (args.Contains("--panel-layout")) { CheckPanelLayout(args.FirstOrDefault(a => !a.StartsWith("--")) ?? "source/RenderChecks/artifacts/panel-layout", args.Contains("--expect-fluid")); return 0; }
@@ -274,12 +275,12 @@ internal static partial class RenderChecks
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
     }
 
-    private static void Finish(GpuMap gpu)
+    private static void Finish(GpuMap gpu, bool prepareNext = true)
     {
         var watch = Stopwatch.StartNew();
         while (gpu.Pending && !gpu.Lost)
         {
-            gpu.Present();
+            gpu.Present(prepareNext);
             if (watch.Elapsed.TotalSeconds > 5) throw new TimeoutException("GPU frame was not presented");
             if (gpu.Pending) Thread.Yield();
         }

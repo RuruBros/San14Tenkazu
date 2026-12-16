@@ -4,6 +4,8 @@ using WMI = System.Windows.Media.Imaging;
 
 namespace San14Tenkazu;
 
+internal enum SpriteRendering { Vector, PreparePan, Pan }
+
 // A reusable frame buffer. All UI state is captured before the render thread receives it.
 internal sealed class MapDrawList(int capacity = 2048) : IGpuMapCanvas
 {
@@ -32,10 +34,11 @@ internal sealed class MapDrawList(int capacity = 2048) : IGpuMapCanvas
     private readonly System.Drawing.Color[] palette = new System.Drawing.Color[256];
     private WM.BitmapScalingMode imageMode = WM.BitmapScalingMode.HighQuality;
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<WM.FormattedText, MapTextRun> texts = new();
+    internal SpriteRendering Sprites { get; set; }
     internal int Count => commands.Count;
     internal void CopyTo(MapDrawList copy)
     {
-        copy.Reset(); palette.CopyTo(copy.palette, 0);
+        copy.Reset(); copy.Sprites = Sprites; palette.CopyTo(copy.palette, 0);
         foreach (var command in commands)
         {
             var captured = command;
@@ -59,6 +62,7 @@ internal sealed class MapDrawList(int capacity = 2048) : IGpuMapCanvas
     }
     internal string CompareCommands(MapDrawList other)
     {
+        if (Sprites != other.Sprites) return "sprite mode changed";
         if (commands.Count != other.commands.Count) return $"count {commands.Count}/{other.commands.Count}";
         for (int i = 0; i < commands.Count; i++)
         {
@@ -75,7 +79,7 @@ internal sealed class MapDrawList(int capacity = 2048) : IGpuMapCanvas
         }
         return "identical";
     }
-    internal void Reset() { commands.Clear(); imageMode = WM.BitmapScalingMode.HighQuality; }
+    internal void Reset() { commands.Clear(); Sprites = SpriteRendering.Vector; imageMode = WM.BitmapScalingMode.HighQuality; }
     internal WM.BitmapScalingMode ImageMode { set => imageMode = value; }
 
     private static T Share<T>(T value) where T : W.Freezable
@@ -160,11 +164,12 @@ internal sealed class MapDrawList(int capacity = 2048) : IGpuMapCanvas
                 case Kind.Outlined: canvas.DrawOutlined((WM.Geometry)c.Source!, c.Area, c.Brush!, c.Pen!, c.A.X, c.A.Y, c.X, c.Y); break;
                 case Kind.Tint: canvas.DrawTinted((WMI.BitmapSource)c.Source!, System.Drawing.Color.FromArgb(c.Colour.A, c.Colour.R, c.Colour.G, c.Colour.B), c.Area); break;
                 case Kind.Shadow: canvas.DrawShadowed((GameModels.Sprite)c.Source!, c.A, c.Opacity); break;
-                case Kind.Sprite: canvas.DrawSprite((MapSprite)c.Source!, c.A); break;
+                case Kind.Sprite: canvas.DrawSprite((MapSprite)c.Source!, c.A, Sprites); break;
                 case Kind.Ground:
                     gpu!.DrawGround((MapShaders)c.Source!, c.Camera, c.Terrain); break;
                 case Kind.Borders:
                     gpu!.DrawBorders((MapShaders)c.Source!, c.Camera, c.Owners, c.Counties, c.Palette, c.Terrain); break;
             }
+        if (Sprites == SpriteRendering.PreparePan) canvas.PreparePanSprites();
     }
 }

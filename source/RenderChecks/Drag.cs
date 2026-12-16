@@ -12,7 +12,7 @@ using WT = System.Windows.Threading;
 internal static partial class RenderChecks
 {
     // Use a real WPF compositor. Fixtures are the default; live-scene reads a snapshot without writes.
-    private static void CheckDrag(string output, bool swipe = false, bool zoomReplay = false, bool liveScene = false, bool capture = false)
+    private static void CheckDrag(string output, bool swipe = false, bool zoomReplay = false, bool liveScene = false, bool capture = false, bool moveFirst = false)
     {
         Directory.CreateDirectory(output);
         Environment.SetEnvironmentVariable("SAN14_RENDER_LOG", Path.GetFullPath(Path.Combine(output, "frames.csv")));
@@ -88,6 +88,9 @@ internal static partial class RenderChecks
         int copiesWhileWriting = 0;
         var copyTimes = new List<object>();
         var copyGaps = new List<double>();
+        double? firstInput = null, firstMovedCopy = null, moveExit = null;
+        W.Point startCenter = default;
+        var moveEvents = new List<object>();
         var cameraAges = new List<double>();
         int exerciseCopies = 0;
         double previousCopyAt = 0;
@@ -130,6 +133,8 @@ internal static partial class RenderChecks
                     bool exercise = phase is "drag" or "zoom" or "zoom-resume" or "zoom-drag" || phase.StartsWith("coast-") || phase.StartsWith("fast-drag-");
                     var camera = Field<(double Zoom, bool Moving, W.Point Center, double At)>(surface, "presentedView");
                     double cameraAgeMs = (Field<Stopwatch>(surface, "clock").Elapsed.TotalSeconds - camera.At) * 1000;
+                    if (moveFirst && phase == "drag" && firstInput.HasValue && camera.Moving && camera.Center != startCenter)
+                        firstMovedCopy ??= at;
                     if (exercise)
                     {
                         if (previousCopyPhase == phase) copyGaps.Add(at - previousCopyAt);
@@ -263,6 +268,7 @@ internal static partial class RenderChecks
             void Move(W.Point pointer)
             {
                 double at = clock.Elapsed.TotalMilliseconds;
+                firstInput ??= at;
                 var timer = Stopwatch.StartNew();
                 Call(surface, "MoveDrag", pointer);
                 inputMs.Add(timer.Elapsed.TotalMilliseconds);
@@ -352,6 +358,12 @@ internal static partial class RenderChecks
             }
             else
             {
+                if (moveFirst)
+                {
+                    phase = "window-move";
+                    moveExit = ReplayCaptionMove(host, phase, gpu, clock, moveEvents).ExitedAt;
+                    startCenter = Field<W.Point>(surface, "center");
+                }
                 phase = "drag";
                 Call(surface, "BeginDrag", origin);
                 Pump(5, seconds => Move(origin + new W.Vector(Math.Sin(seconds * 2) * 100, Math.Cos(seconds * 2) * 60)));
@@ -380,6 +392,10 @@ internal static partial class RenderChecks
             File.WriteAllText(Path.Combine(output, "screen-frames.json"), JsonSerializer.Serialize(screenFrames));
             File.WriteAllText(Path.Combine(output, "display.json"), JsonSerializer.Serialize(display, new JsonSerializerOptions { WriteIndented = true }));
             Console.WriteLine(JsonSerializer.Serialize(display));
+            if (moveFirst)
+                File.WriteAllText(Path.Combine(output, "move-drag.json"), JsonSerializer.Serialize(new {
+                    moveExit, firstInput, firstMovedCopy, inputAfterExitMs = firstInput - moveExit,
+                    firstFrameMs = firstMovedCopy - firstInput, moveEvents }));
             File.WriteAllText(Path.Combine(output, "summary.json"), JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
             File.WriteAllText(Path.Combine(output, "composition.json"), JsonSerializer.Serialize(frames));
             File.WriteAllText(Path.Combine(output, "wpf-copies.json"), JsonSerializer.Serialize(copyTimes));
@@ -396,6 +412,10 @@ internal static partial class RenderChecks
             if (!capture)
             {
                 Require(refreshRate > 0 && copyGaps.Count > 20, "Not enough compositor cadence samples");
+                Require(!moveFirst || firstInput - moveExit <= 2000 / refreshRate + 5,
+                    "Drag did not start immediately after leaving the native window move loop");
+                Require(!moveFirst || firstMovedCopy - firstInput <= 3000 / refreshRate + 5,
+                    "First changed camera frame after moving the window exceeded three display intervals");
                 Require(display.P95Ms <= 2000 / refreshRate + 5, "WPF frame delivery exceeded two display intervals at P95");
                 Require(display.CameraAgeP95Ms <= 3000 / refreshRate + 5, "Camera frames arrived more than three display intervals late at P95");
             }
