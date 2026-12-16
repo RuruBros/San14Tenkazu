@@ -389,12 +389,16 @@ internal sealed partial class MapView : WC.DockPanel
     }
 
     // Frozen WPF images can be made on any thread and shown on the UI thread.
-    internal static WMI.BitmapSource ToImage(Bitmap bitmap)
+    internal static WMI.BitmapSource ToImage(Bitmap bitmap) => CopyBitmap(bitmap, premultiplied: true);
+
+    internal static WMI.BitmapSource CopyBitmap(Bitmap bitmap, bool premultiplied)
     {
-        BitmapData data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+        var format = premultiplied ? PixelFormat.Format32bppPArgb : PixelFormat.Format32bppArgb;
+        var pixels = premultiplied ? WM.PixelFormats.Pbgra32 : WM.PixelFormats.Bgra32;
+        BitmapData data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, format);
         try
         {
-            var image = WMI.BitmapSource.Create(bitmap.Width, bitmap.Height, 96, 96, WM.PixelFormats.Pbgra32, null,
+            var image = WMI.BitmapSource.Create(bitmap.Width, bitmap.Height, 96, 96, pixels, null,
                 data.Scan0, data.Stride * bitmap.Height, data.Stride);
             image.Freeze();
             return image;

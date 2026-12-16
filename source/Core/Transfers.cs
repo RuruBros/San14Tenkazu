@@ -82,37 +82,7 @@ internal static class Transfers
         // A commander out with his unit stays where he is: his place is the unit (61 + its slot) until he comes back.
         // The corps goes with the base, or the game sets it back from the base's corps at the next 순.
         bool leading = Leading(data, officer);
-        void Join(Post post)
-        {
-            Set(OfficerFields.CorpsField, post.Corps);
-            Set(OfficerFields.BaseField, post.Base);
-            if (!leading) Set(OfficerFields.PlaceField, post.Base);
-            Set(OfficerFields.StatusField, 4);
-            Set(OfficerFields.Office, OfficerFields.NoOffice);
-            Set(OfficerFields.Loyalty, LoyaltyOnJoining);
-            Set(OfficerFields.FormerLord, 0);
-            Set(OfficerFields.FormerLordMonths, 0);
-            Set(OfficerFields.PrisonerOf, 0);
-            Set(OfficerFields.Captivity, 0);
-            Set(OfficerFields.JoinedYear, date.Year);
-            Set(OfficerFields.Service, OfficerFields.RecruitedService);
-            Set(OfficerFields.ServiceValue, 0);
-        }
-        void GoFree(int lord, int months)
-        {
-            Set(OfficerFields.CorpsField, 0);
-            Set(OfficerFields.StatusField, 5);
-            Set(OfficerFields.Office, OfficerFields.NoOffice);
-            Set(OfficerFields.Loyalty, 0);
-            Set(OfficerFields.PlaceField, officer.BaseId);
-            Set(OfficerFields.FormerLord, lord);
-            Set(OfficerFields.FormerLordMonths, months);
-            Set(OfficerFields.PrisonerOf, 0);
-            Set(OfficerFields.Captivity, 0);
-            Set(OfficerFields.JoinedYear, 0);
-            Set(OfficerFields.Service, 0);
-            Set(OfficerFields.ServiceValue, 0);
-        }
+
 
         string from = $"{data.ForceName(force)} {data.BaseName(officer.BaseId)}";
         string summary;
@@ -127,20 +97,20 @@ internal static class Transfers
                 summary = L.Transfers.MoveSummary(officer.Name, data.BaseName(officer.BaseId), to.Value.Name);
                 break;
             case Transfer.Defect:
-                Join(to!.Value);
+                Join(to!.Value, leading, date.Year, Set);
                 summary = L.Transfers.DefectSummary(officer.Name, from, data.ForceName(to.Value.Force), to.Value.Name, LoyaltyOnJoining);
                 break;
             case Transfer.Dismiss:
-                GoFree(data.Forces.TryGetValue(force, out ForceInfo lord) ? lord.RulerId : 0, OfficerFields.Dismissed);
+                GoFree(data.Forces.TryGetValue(force, out ForceInfo lord) ? lord.RulerId : 0, OfficerFields.Dismissed, officer.BaseId, Set);
                 summary = L.Transfers.DismissSummary(officer.Name, from, data.BaseName(officer.BaseId), OfficerFields.Dismissed);
                 break;
             case Transfer.Recruit:
-                Join(to!.Value);
+                Join(to!.Value, leading, date.Year, Set);
                 summary = L.Transfers.RecruitSummary(officer.Name, OfficerFields.StatusName(officer.Status), data.ForceName(to.Value.Force), to.Value.Name, LoyaltyOnJoining);
                 break;
             default:
                 int holder = BaseForce(data, officer.BaseId);
-                GoFree(data.Forces.TryGetValue(holder, out ForceInfo keeper) ? keeper.RulerId : 0, OfficerFields.Released);
+                GoFree(data.Forces.TryGetValue(holder, out ForceInfo keeper) ? keeper.RulerId : 0, OfficerFields.Released, officer.BaseId, Set);
                 summary = L.Transfers.ReleaseSummary(officer.Name, data.BaseName(officer.BaseId));
                 break;
         }
@@ -163,6 +133,39 @@ internal static class Transfers
         if (kind is Transfer.Defect or Transfer.Dismiss || kind == Transfer.Recruit && force > 0 && force != to!.Value.Force)
             if (LeaveForceEdit(data, force, officer.Id, notes) is { } leave) edits.Add(leave);
         return new EditPlan(edits, notes.Count == 0 ? summary : L.Transfers.WithNotes(summary, string.Join(", ", notes)));
+    }
+
+    private static void Join(Post post, bool leading, int year, Action<FieldDef, long> Set)
+    {
+        Set(OfficerFields.CorpsField, post.Corps);
+        Set(OfficerFields.BaseField, post.Base);
+        if (!leading) Set(OfficerFields.PlaceField, post.Base);
+        Set(OfficerFields.StatusField, 4);
+        Set(OfficerFields.Office, OfficerFields.NoOffice);
+        Set(OfficerFields.Loyalty, LoyaltyOnJoining);
+        Set(OfficerFields.FormerLord, 0);
+        Set(OfficerFields.FormerLordMonths, 0);
+        Set(OfficerFields.PrisonerOf, 0);
+        Set(OfficerFields.Captivity, 0);
+        Set(OfficerFields.JoinedYear, year);
+        Set(OfficerFields.Service, OfficerFields.RecruitedService);
+        Set(OfficerFields.ServiceValue, 0);
+    }
+
+    private static void GoFree(int lord, int months, int baseId, Action<FieldDef, long> Set)
+    {
+        Set(OfficerFields.CorpsField, 0);
+        Set(OfficerFields.StatusField, 5);
+        Set(OfficerFields.Office, OfficerFields.NoOffice);
+        Set(OfficerFields.Loyalty, 0);
+        Set(OfficerFields.PlaceField, baseId);
+        Set(OfficerFields.FormerLord, lord);
+        Set(OfficerFields.FormerLordMonths, months);
+        Set(OfficerFields.PrisonerOf, 0);
+        Set(OfficerFields.Captivity, 0);
+        Set(OfficerFields.JoinedYear, 0);
+        Set(OfficerFields.Service, 0);
+        Set(OfficerFields.ServiceValue, 0);
     }
 
     internal static bool RequiresNative(GameSnapshot data, OfficerRecord officer, Transfer kind) =>

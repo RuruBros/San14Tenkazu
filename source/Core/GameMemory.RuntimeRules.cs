@@ -13,6 +13,56 @@ internal static partial class GameMemory
         finally { CloseHandle(handle); }
     }
 
+    private static GameLayout ValidateRuleLayout(GameIdentity identity, GameLayout layout)
+    {
+        var current = ReadCurrentLayout(identity);
+        if (current is null || !layout.SameStorage(current)) throw new InvalidOperationException(L.RuntimeErrors.Loading);
+        if (ReadPace(identity, current) != GamePace.Paused) throw new InvalidOperationException(L.RuntimeErrors.PaceChanged);
+        return current;
+    }
+
+    private static void VerifyTraitList(RuntimeProcessMemory memory, GameIdentity identity, RuntimeRuleBuildProfile? profile,
+        ulong listAllocation, RuntimeRuleSettings previous, RuntimeRuleSettings wanted)
+    {
+        var traits = profile?.Traits;
+        ulong activeList = RuntimeTraitList.Detect(memory.Read, identity.ModuleBase, traits);
+        if (activeList != 0 && activeList != listAllocation)
+            throw new InvalidDataException(L.RuntimeErrors.TraitOwnershipChanged);
+        if (listAllocation != 0)
+        {
+            RuntimeTraitList.VerifyAllocation(memory.Read, identity.ModuleBase, listAllocation, traits);
+        }
+        if (previous.TraitList9 || wanted.TraitList9)
+            RuntimeTraitList.VerifyOriginalTables(memory.Read, identity.ModuleBase, activeList, traits);
+    }
+
+    private static (int Converted, int Restored, int Traits) PlanOfficerUpdates(RuntimeProcessMemory memory, GameIdentity identity,
+        GameLayout? current, string journalPath, GameSaveOfficers? save, RuntimeRuleSettings previous,
+        RuntimeRuleSettings wanted, bool reapply, bool convertExperience, List<RuntimeRuleWrite> writes)
+    {
+        if (current is null) return default;
+        var history = new SaveRestoreEdits(SaveRestoreEdits.PathFor(journalPath), identity, current);
+        history.Observe(address => memory.Read(address, OfficerStride));
+        if (!wanted.Growth && !previous.Growth && save is null) return default;
+        int conversions = 0, restorations = 0, traitRestorations = 0;
+        // Include every actual officer record, including unnamed/not-yet-appeared ones.
+        for (int slot = 1; slot < current.OfficerCount; slot++)
+        {
+            ulong address = current.OfficerArray + (ulong)(slot * OfficerStride);
+            byte[] record = memory.Read(address, OfficerStride);
+            if (BitConverter.ToUInt64(record) != identity.Classes.Officer) throw new InvalidDataException(L.RuntimeErrors.OfficerTableChanged);
+            var fromSave = save is null ? [] : SaveRestore.Plan(record, address, save.Officers[slot], wanted, history.PreservesTraits(address, record));
+            var converted = RuntimeRuleExperience.Plan(record, address, previous, wanted, reapply, convertExperience)
+                .Where(w => !fromSave.Any(s => s.Address == w.Address)).ToArray();
+            writes.AddRange(converted); writes.AddRange(fromSave);
+            int levels = converted.Count(RuntimeRuleExperience.IsLevelRestore);
+            restorations += levels + fromSave.Count(w => !SaveRestore.IsTraitRestore(w));
+            conversions += converted.Length - levels;
+            traitRestorations += fromSave.Count(SaveRestore.IsTraitRestore);
+        }
+        return (conversions, restorations, traitRestorations);
+    }
+
     // Whether the connected game still needs the officer-data side of the saved rules: experience on the
     // wrong curve, levels clamped below their experience, or abilities/traits the original loader removed
     // that the located save still holds.
@@ -116,22 +166,8 @@ internal static partial class GameMemory
                 if (requireNoData && TryReadCurrentLayout(identity) is not null) return null;
                 using var memory = new RuntimeProcessMemory(handle);
                 RuntimeRulePatches.VerifyFull(memory.Read, identity.ModuleBase, previous, profile);
-                ulong activeList = RuntimeTraitList.Detect(memory.Read, identity.ModuleBase, traits);
-                if (activeList != 0 && activeList != listAllocation)
-                    throw new InvalidDataException(L.RuntimeErrors.TraitOwnershipChanged);
-                if (listAllocation != 0)
-                {
-                    RuntimeTraitList.VerifyAllocation(memory.Read, identity.ModuleBase, listAllocation, traits);
-                }
-                if (previous.TraitList9 || wanted.TraitList9)
-                    RuntimeTraitList.VerifyOriginalTables(memory.Read, identity.ModuleBase, activeList, traits);
-                GameLayout? current = null;
-                if (!beforeLoad)
-                {
-                    current = ReadCurrentLayout(identity);
-                    if (current is null || !layout!.SameStorage(current)) throw new InvalidOperationException(L.RuntimeErrors.Loading);
-                    if (ReadPace(identity, current) != GamePace.Paused) throw new InvalidOperationException(L.RuntimeErrors.PaceChanged);
-                }
+                VerifyTraitList(memory, identity, profile, listAllocation, previous, wanted);
+                var current = layout is null ? null : ValidateRuleLayout(identity, layout);
                 if (listAllocation != 0) ProtectRuntimeTraitList(handle, listAllocation);
                 var writes = RuntimeRulePatches.Plan(identity.ModuleBase, previous, wanted, profile);
                 if (profile is not null)
@@ -141,27 +177,9 @@ internal static partial class GameMemory
                         !ReadOriginalAbilityTable(memory.Read, identity.ModuleBase, abilityTable, profile, previous))
                         throw new InvalidDataException(L.Compatibility.CurveUnknown);
                 }
-                int conversions = 0, restorations = 0, traitRestorations = 0;
-                var history = current is null ? null : new SaveRestoreEdits(SaveRestoreEdits.PathFor(journalPath), identity, current);
-                history?.Observe(address => memory.Read(address, OfficerStride));
                 if (save is not null && save.Officers.Length != current!.OfficerCount) save = null;
-                if (!beforeLoad && (wanted.Growth || previous.Growth || save is not null))
-                {
-                    // Include every actual officer record, including unnamed/not-yet-appeared ones.
-                    for (int slot = 1; slot < current!.OfficerCount; slot++)
-                    {
-                        ulong address = current.OfficerArray + (ulong)(slot * OfficerStride);
-                        byte[] record = memory.Read(address, OfficerStride);
-                        if (BitConverter.ToUInt64(record) != identity.Classes.Officer) throw new InvalidDataException(L.RuntimeErrors.OfficerTableChanged);
-                        var fromSave = save is null ? [] : SaveRestore.Plan(record, address, save.Officers[slot], wanted, history?.PreservesTraits(address, record) == true);
-                        var converted = RuntimeRuleExperience.Plan(record, address, previous, wanted, reapply, convertExperience)
-                            .Where(w => !fromSave.Any(s => s.Address == w.Address)).ToArray();
-                        writes.AddRange(converted); writes.AddRange(fromSave);
-                        int levels = converted.Count(RuntimeRuleExperience.IsLevelRestore) + fromSave.Count(w => !SaveRestore.IsTraitRestore(w));
-                        restorations += levels; conversions += converted.Length - converted.Count(RuntimeRuleExperience.IsLevelRestore);
-                        traitRestorations += fromSave.Count(SaveRestore.IsTraitRestore);
-                    }
-                }
+                var (conversions, restorations, traitRestorations) = PlanOfficerUpdates(memory, identity, current,
+                    journalPath, save, previous, wanted, reapply, convertExperience, writes);
                 if (wanted.TraitList9 && listAllocation == 0)
                 {
                     var columns = (traits?.Layout ?? RuntimeTraitList.Definition).Columns;

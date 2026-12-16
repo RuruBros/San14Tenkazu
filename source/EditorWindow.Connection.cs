@@ -387,10 +387,9 @@ internal sealed partial class EditorWindow
             snapshot = null;
             layoutRecovering = false;
             aiView?.Disconnect();
-            if (aiView is not null) map.HideAi();
-            aiView = null;
-            aiTrees = null;
-            aiStamp = "";
+            // Keep drafts accessible offline until the user confirms discarding them.
+            if (aiView?.Pending == true) map.DetachAi();
+            else ReleaseAiView();
             checks = [];
             writesAllowed = false;
             map.SetSnapshot(null);

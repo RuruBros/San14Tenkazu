@@ -262,6 +262,13 @@ internal sealed partial class MapView
         UpdatePane();
     }
 
+    internal void DetachAi()
+    {
+        HideAi();
+        aiHost.Child = expandedHost.Child = null;
+        ai = null;
+    }
+
     internal bool EscapeAi()
     {
         if (!showingAi || ai is null) return false;

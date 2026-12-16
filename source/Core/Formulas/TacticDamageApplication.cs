@@ -48,28 +48,10 @@ internal static partial class TacticEffects
                 Rec? b = at.Kind is 5 or 6 ? TargetBase(w, at.Kind, at.Number) : null;
                 if (forceImmediate || tile.Index != center)
                 {
-                    if (fromUnit && damage > 0 && w.OfficerById(source.Unit!.U16(0x12)) is { } commander)
-                    {
-                        var xp = Experience.Gain(w, commander, 0, damage);
-                        BinaryPrimitives.WriteUInt16LittleEndian(commander.Bytes.AsSpan(0x1C0), (ushort)xp.Merit);
-                        BinaryPrimitives.WriteInt32LittleEndian(commander.Bytes.AsSpan(0x104), xp.Exp);
-                        commander.Bytes[0xEC] = (byte)xp.Level;
-                    }
+                    if (fromUnit && damage > 0) AwardDamageExperience(w, source.Unit!, damage);
                     if (unit is not null)
                     {
-                        if (unit.U8(0x10) == 2)
-                        {
-                            int appliedDamage = Math.Min(damage, (int)unit.U16(0x16));
-                            float share = (float)appliedDamage / unit.U16(0x16);
-                            int gold = Objects.Trunc((float)unit.I32(0x5C) * share), food = Objects.Trunc((float)unit.I32(0x60) * share);
-                            Rec? recipient = fromUnit ? null : source.Base;
-                            if (fromUnit && Objects.ForceValid(w.Entry(Tables.Forces, force, 51)) && force != 51 && (uint)(force - 46) > 4)
-                            {
-                                Rec? leader = w.OfficerById(source.Unit!.U16(0x12));
-                                recipient = Map.Base(w, Objects.Valid(w, leader) ? leader!.U16(0xE2) : 0);
-                            }
-                            if (Objects.Valid(w, recipient)) Engagement.AddBaseResources(w, recipient!, gold, food);
-                        }
+                        if (unit.U8(0x10) == 2) DistributeSupplies(w, source, unit, damage, fromUnit, force);
                         Rec person = w.OfficerById(unit.U16(0x12)) ?? w.Table(Tables.Officers)[0];
                         int oldLit = person.U16(0x184);
                         var after = Engagement.ApplyUnit(w, unit, damage, attacker, minimumDamage: false, routeDefersDestruction: true);
@@ -78,14 +60,7 @@ internal static partial class TacticEffects
                         unit.Bytes[0x1A] = (byte)after.Morale;
                         BinaryPrimitives.WriteInt32LittleEndian(unit.Bytes.AsSpan(0x5C), after.Gold);
                         BinaryPrimitives.WriteInt32LittleEndian(unit.Bytes.AsSpan(0x60), after.Food);
-                        BinaryPrimitives.WriteUInt16LittleEndian(person.Bytes.AsSpan(0x184), (ushort)after.Lit);
-                        for (int k = 0; k < 9; k++)
-                            if ((after.Lit & (1 << k)) != 0 && (oldLit & (1 << k)) == 0)
-                            {
-                                Rec trait = w.Entry(Tables.Personalities, Personality.Slot(w, person, k), 355);
-                                // 0x178E30 zero-extends the stored word before passing it to 0x17A090.
-                                BinaryPrimitives.WriteUInt16LittleEndian(person.Bytes.AsSpan(0x186 + 2 * k), (ushort)Math.Min((int)trait.U16(0xB4), 720));
-                            }
+                        UpdateActiveTraits(w, person, oldLit, after.Lit);
                         if (after.Routed)
                         {
                             Rec sourceTile = w.Entry(Tables.Tiles, hex, 48399);
@@ -122,5 +97,40 @@ internal static partial class TacticEffects
         }
         finally { queue.RemoveRange(count, queue.Count - count); }
         return new(results, units, bases, pending, destroyed);
+    }
+
+    private static void AwardDamageExperience(World w, Rec unit, int damage)
+    {
+        if (w.OfficerById(unit.U16(0x12)) is not { } commander) return;
+        var xp = Experience.Gain(w, commander, 0, damage);
+        BinaryPrimitives.WriteUInt16LittleEndian(commander.Bytes.AsSpan(0x1C0), (ushort)xp.Merit);
+        BinaryPrimitives.WriteInt32LittleEndian(commander.Bytes.AsSpan(0x104), xp.Exp);
+        commander.Bytes[0xEC] = (byte)xp.Level;
+    }
+
+    private static void DistributeSupplies(World w, Tactic.Side source, Rec unit, int damage, bool fromUnit, int force)
+    {
+        int appliedDamage = Math.Min(damage, (int)unit.U16(0x16));
+        float share = (float)appliedDamage / unit.U16(0x16);
+        int gold = Objects.Trunc((float)unit.I32(0x5C) * share), food = Objects.Trunc((float)unit.I32(0x60) * share);
+        Rec? recipient = fromUnit ? null : source.Base;
+        if (fromUnit && Objects.ForceValid(w.Entry(Tables.Forces, force, 51)) && force != 51 && (uint)(force - 46) > 4)
+        {
+            Rec? leader = w.OfficerById(source.Unit!.U16(0x12));
+            recipient = Map.Base(w, Objects.Valid(w, leader) ? leader!.U16(0xE2) : 0);
+        }
+        if (Objects.Valid(w, recipient)) Engagement.AddBaseResources(w, recipient!, gold, food);
+    }
+
+    private static void UpdateActiveTraits(World w, Rec person, int oldLit, int lit)
+    {
+        BinaryPrimitives.WriteUInt16LittleEndian(person.Bytes.AsSpan(0x184), (ushort)lit);
+        for (int k = 0; k < 9; k++)
+            if ((lit & (1 << k)) != 0 && (oldLit & (1 << k)) == 0)
+            {
+                Rec trait = w.Entry(Tables.Personalities, Personality.Slot(w, person, k), 355);
+                // 0x178E30 zero-extends the stored word before passing it to 0x17A090.
+                BinaryPrimitives.WriteUInt16LittleEndian(person.Bytes.AsSpan(0x186 + 2 * k), (ushort)Math.Min((int)trait.U16(0xB4), 720));
+            }
     }
 }

@@ -42,8 +42,19 @@ internal static class GameChecks
 
     internal static List<Check> Run(GameSnapshot data, GameCatalog catalog)
     {
-        var checks = new List<Check>();
-        void Add(string group, string what, IEnumerable<bool> facts, double needed = 1, bool tie = false)
+        var audit = new SnapshotChecks(data);
+        audit.CheckBases();
+        audit.CheckOfficers(catalog);
+        audit.CheckForces();
+        audit.CheckOtherRecords();
+        return audit.Results;
+    }
+
+    private sealed class SnapshotChecks(GameSnapshot data)
+    {
+        internal List<Check> Results { get; } = [];
+
+        private void Add(string group, string what, IEnumerable<bool> facts, double needed = 1, bool tie = false)
         {
             int fit = 0, total = 0;
             foreach (bool fact in facts)
@@ -51,105 +62,118 @@ internal static class GameChecks
                 total++;
                 if (fact) fit++;
             }
-            checks.Add(new Check(group, what, fit, total, needed, tie));
+            Results.Add(new Check(group, what, fit, total, needed, tie));
         }
 
-        OfficerRecord? Officer(long id) => data.OfficerById.GetValueOrDefault((int)id);
-        // The game's own officers (1~999) for the facts about an officer's own values: the generated ones (4000~)
-        // and the special ones (2000~ new officers, 3000~ such as 설지군's) keep experience, 주의 and 전법 their own
-        // way (read on 2026-10-02: 4201~4248 with 주의 0 and small experience, 3001~3011 with their own tactics).
-        OfficerRecord[] named = data.Officers.Where(o => o.Id is >= 1 and < 1000).ToArray();
-        OfficerRecord[] active = named.Where(o => OfficerFields.IsActive(o.Status)).ToArray();
-        OfficerRecord[] members = data.Officers.Where(o => OfficerFields.IsMember(o.Status)).ToArray();
-        CityRecord[] cities = data.CityIds.Select(id => data.Cities[id]).ToArray();
+        private OfficerRecord? Officer(long id) => data.OfficerById.GetValueOrDefault((int)id);
 
-        // 도시: scale and stores in range, the 태수 one of the city's officers, a castle under every city.
-        Add(City, L.Checks.CityScale, cities.Select(c => c[CityFields.Scale] is >= 1 and <= 4));
-        Add(City, L.Checks.CityStores, cities.Select(c => new[] { CityFields.Gold, CityFields.Food, CityFields.Troops, CityFields.Wounded }
-            .All(f => c[f] is >= 0 and <= 10_000_000)));
-        Add(City, L.Checks.CityGovernor, cities.Where(c => c.Governor != 0).Select(c => Officer(c.Governor) is { Status: >= 1 and <= 3 } o && o.BaseId == c.CityId), 0.9, tie: true);
-        Add(City, L.Checks.GateGovernor, data.Gates.Where(g => g[CityFields.GateGovernor] != 0)
-            .Select(g => Officer(g[CityFields.GateGovernor]) is { Status: >= 1 and <= 3 } o && o.BaseId == g.Id), 0.9, tie: true);
-        Add(City, L.Checks.CastleBuilding, cities.Select(c => data.CastleByCity.TryGetValue(c.CityId, out BuildingRecord? castle) && castle[CityFields.Durability] <= 60_000), 0.95);
-
-        // 군: development and order in range.
-        Add(County, L.Checks.CountyRanges, data.Counties.Select(c => c[CountyFields.PublicOrder] <= 100 &&
-            new[] { CountyFields.Commerce, CountyFields.Agriculture, CountyFields.Barracks }.All(f => c[f] <= 1000)));
-
-        // 장수: abilities are what the experience reached; years in order.
-        if (data.ExperienceGrowth is not bool growth)
-            checks.Add(new(Abilities, L.Compatibility.CurveUnknown, 0, active.Length, 1, EvidenceKnown: false));
-        else Add(Abilities, L.Checks.AbilityExperience, active.Select(o => OfficerFields.Abilities.All(a => OfficerFields.FitsExperience(o.Data, a, growth))), 0.95);
-        Add(Years, L.Checks.YearOrder, named.Select(o => o[OfficerFields.Birth] is >= 100 and <= 400 &&
-            o[OfficerFields.Death] > o[OfficerFields.Birth] && o[OfficerFields.Debut] >= o[OfficerFields.Birth]), 0.95);
-
-        // 성향: values within their tables; no two officers of a force hold one office.
-        Add(Traits, L.Checks.TraitRanges, active.Select(o => o[OfficerFields.Gender] <= 1 && o[OfficerFields.Ideology] is >= 1 and <= 6 &&
-            o[OfficerFields.Policy] <= 120 && o[OfficerFields.Compatibility] <= 149), 0.95);
-        Add(Traits, L.Checks.OneOfficeHolder, data.Forces.Keys.Select(force => data.OfficersOf(force)
-            .Select(o => o[OfficerFields.Office]).Where(office => office != OfficerFields.NoOffice).GroupBy(office => office).All(g => g.Count() == 1)), tie: true);
-        // (A ruler who rose by rebellion holds 0, not 없음: 양수 in 203.)
-        Add(Traits, L.Checks.OfficeOnlyVassals, active.Where(o => !OfficerFields.IsVassal(o.Status))
-            .Select(o => o[OfficerFields.Office] is OfficerFields.NoOffice or 0), 0.95, tie: true);
-        var personalities = catalog.Personalities.Select(p => (long)p.Id).ToHashSet();
-        Add(Traits, L.Checks.PersonalityIds, active.SelectMany(o => OfficerFields.Personalities.Select(f => o[f]).Where(id => id != 0))
-            .Select(id => personalities.Count == 0 ? id <= 355 : personalities.Contains(id)), 0.98);
-        var tactics = catalog.Tactics.Select(t => (long)t.Id).ToHashSet();
-        Add(Traits, L.Checks.TacticIds, active.SelectMany(o => OfficerFields.Tactics.Select(f => o[f])).Where(id => id != 0)
-            .Select(id => tactics.Count == 0 ? id <= 200 : tactics.Contains(id)), 0.98);
-
-        // 관계: spouses point at each other; a 의형제 group is named after one of its members; ties name officers.
-        Add(Ties, L.Checks.SpousesMatch, named.Where(o => o[OfficerFields.Spouse] != 0)
-            .Select(o => Officer(o[OfficerFields.Spouse]) is { } spouse && spouse[OfficerFields.Spouse] == o.Id), 0.95, tie: true);
-        Add(Ties, L.Checks.SwornGroups, named.Where(o => o[OfficerFields.Sworn] != 0)
-            .Select(o => Officer(o[OfficerFields.Sworn]) is { } head && head[OfficerFields.Sworn] == o[OfficerFields.Sworn]), 0.95, tie: true);
-        Add(Ties, L.Checks.TiesAreOfficers, named.SelectMany(o => OfficerFields.Likes.Concat(OfficerFields.Dislikes).Select(f => o[f]))
-            .Where(id => id != 0).Select(id => Officer(id) is not null), 0.98, tie: true);
-
-        // 소속: a force's officers are in its corps and a base; its ruler leads it; free officers have no corps.
-        Add(Standing, L.Checks.MembersCorpsBase, members.Select(o => data.ForceOfCorps(o.Corps) > 0 && o.BaseId is >= 1 and <= GameMemory.GateLast), 0.98, tie: true);
-        Add(Standing, L.Checks.Ruler, data.Forces.Values.Where(f => f.RulerId is not (0 or 0xFFFF))
-            .Select(f => Officer(f.RulerId) is { Status: 1 } ruler && data.ForceOfCorps(ruler.Corps) == f.Id), 0.9, tie: true);
-        Add(Standing, L.Checks.FreeHaveNoCorps, active.Where(o => o.Status == 5).Select(o => o.Corps == 0), 0.95, tie: true);
-        var leading = data.Units.Select(u => u.Commander).ToHashSet();
-        // (Many are out on the way or on tasks: in a war in 211 only 35% were home; read from the wrong place, hardly any.)
-        Add(Standing, L.Checks.InsideBase, members.Where(o => !leading.Contains(o.Id)).Select(o => o[OfficerFields.PlaceField] == o.BaseId), 0.2);
-
-        // 세력: 친선 with itself is 100; the 군사 and the officers in 정책 slots are its own.
-        ForceRecord[] forces = data.ForceRecords.Values.Where(f => f.Ruler is not (0 or 0xFFFF) && f.Id <= GameMemory.MaxPlayerForce).ToArray();
-        Add(Force, L.Checks.OwnFriendship, forces.Select(f => f[ForceFields.Friendship(f.Id)] == 100));
-        Add(Force, L.Checks.ForceRanges, forces.Select(f => f[ForceFields.Rank] is >= 1 and <= 12 && f[ForceFields.Color] <= 60 && f[ForceFields.Country] <= 100));
-        Add(Force, L.Checks.Strategist, forces.Where(f => f[ForceFields.Strategist] != 0)
-            .Select(f => Officer(f[ForceFields.Strategist]) is { } o && OfficerFields.IsMember(o.Status) && data.ForceOfCorps(o.Corps) == f.Id), 0.9, tie: true);
-        Add(Force, L.Checks.PolicySlots, forces.SelectMany(f => Enumerable.Range(0, ForceFields.PolicyFields.Length)
-            .SelectMany(field => Enumerable.Range(0, ForceFields.PolicySlots).Select(slot => (Force: f.Id, Officer: f[ForceFields.PolicyOfficer(field, slot)]))))
-            .Where(s => s.Officer != 0).Select(s => Officer(s.Officer) is { } o && data.ForceOfCorps(o.Corps) == s.Force), 0.9, tie: true);
-
-        // 명품: a found one is held by an officer.
-        Add(Item, L.Checks.FoundItemOwner, data.Items.Where(i => i.State == ItemFields.Found && i.Owner is > 0 and < 3000).Select(i => Officer(i.Owner) is not null), 0.95, tie: true);
-
-        Add(Item, L.Checks.ItemAbility, data.Items.Select(i => i.Ability <= 5 && i.Bonus <= 100 && (i.Ability != 0 || i.Bonus == 0)), 0.98);
-
-        // 개성: effects of known kinds, and no value without a kind.
-        Add(Personality, L.Checks.PersonalityEffects, data.Personalities.Select(p => Enumerable.Range(0, 2).All(e => p.Kind(e) <= 300 && (p.Kind(e) != 0 || p.Value(e) == 0))), 0.98);
-
-        // 부대: led by an officer, troops and morale in range.
-        Add(Unit, L.Checks.Units, data.Units.Select(u => Officer(u.Commander) is not null &&
-            u[UnitFields.Troops] is >= 1 and <= 60_000 && u[UnitFields.Morale] <= 150), 0.98);
-
-        // 플레이 기록: tutorials within the game's 20, 고대무장 bits only where officers have them (and bit 0, which
-        // both records read on 2026-10-03 held), 전기제패 ranks 0 (S) to 4.
-        if (data.Play is { } play)
+        internal void CheckBases()
         {
-            ulong known = Enumerable.Range(AncientOfficers.First, AncientOfficers.Last - AncientOfficers.First + 1)
-                .Select(AncientOfficers.Bit).OfType<int>().Aggregate(1UL, (bits, bit) => bits | 1UL << bit);
-            Add(PlayRecord, L.Checks.PlayRecordRanges, [play.Tutorials >> 20 == 0, (play.Unlocks & ~known) == 0,
-                !play.Ranks.ContainsAnyExceptInRange((byte)0, (byte)PlayRecordFields.NoRank)]);
+            CityRecord[] cities = data.CityIds.Select(id => data.Cities[id]).ToArray();
+
+            // 도시: scale and stores in range, the 태수 one of the city's officers, a castle under every city.
+            Add(City, L.Checks.CityScale, cities.Select(c => c[CityFields.Scale] is >= 1 and <= 4));
+            Add(City, L.Checks.CityStores, cities.Select(c => new[] { CityFields.Gold, CityFields.Food, CityFields.Troops, CityFields.Wounded }
+                .All(f => c[f] is >= 0 and <= 10_000_000)));
+            Add(City, L.Checks.CityGovernor, cities.Where(c => c.Governor != 0).Select(c => Officer(c.Governor) is { Status: >= 1 and <= 3 } o && o.BaseId == c.CityId), 0.9, tie: true);
+            Add(City, L.Checks.GateGovernor, data.Gates.Where(g => g[CityFields.GateGovernor] != 0)
+                .Select(g => Officer(g[CityFields.GateGovernor]) is { Status: >= 1 and <= 3 } o && o.BaseId == g.Id), 0.9, tie: true);
+            Add(City, L.Checks.CastleBuilding, cities.Select(c => data.CastleByCity.TryGetValue(c.CityId, out BuildingRecord? castle) && castle[CityFields.Durability] <= 60_000), 0.95);
+
+            // 군: development and order in range.
+            Add(County, L.Checks.CountyRanges, data.Counties.Select(c => c[CountyFields.PublicOrder] <= 100 &&
+                new[] { CountyFields.Commerce, CountyFields.Agriculture, CountyFields.Barracks }.All(f => c[f] <= 1000)));
         }
 
-        // 게임 상태 (AUTO(데모) 플레이 중지, 진행 여부): the date reads as a date, the hour as an hour.
-        Add(World, L.Checks.GameDate, [data.Date is not null && data.Hour is >= 0 and < 24]);
-        return checks;
+        internal void CheckOfficers(GameCatalog catalog)
+        {
+            // The game's own officers (1~999) for the facts about an officer's own values: the generated ones (4000~)
+            // and the special ones (2000~ new officers, 3000~ such as 설지군's) keep experience, 주의 and 전법 their own
+            // way (read on 2026-10-02: 4201~4248 with 주의 0 and small experience, 3001~3011 with their own tactics).
+            OfficerRecord[] named = data.Officers.Where(o => o.Id is >= 1 and < 1000).ToArray();
+            OfficerRecord[] active = named.Where(o => OfficerFields.IsActive(o.Status)).ToArray();
+            OfficerRecord[] members = data.Officers.Where(o => OfficerFields.IsMember(o.Status)).ToArray();
+
+            // 장수: abilities are what the experience reached; years in order.
+            if (data.ExperienceGrowth is not bool growth)
+                Results.Add(new(Abilities, L.Compatibility.CurveUnknown, 0, active.Length, 1, EvidenceKnown: false));
+            else Add(Abilities, L.Checks.AbilityExperience, active.Select(o => OfficerFields.Abilities.All(a => OfficerFields.FitsExperience(o.Data, a, growth))), 0.95);
+            Add(Years, L.Checks.YearOrder, named.Select(o => o[OfficerFields.Birth] is >= 100 and <= 400 &&
+                o[OfficerFields.Death] > o[OfficerFields.Birth] && o[OfficerFields.Debut] >= o[OfficerFields.Birth]), 0.95);
+
+            // 성향: values within their tables; no two officers of a force hold one office.
+            Add(Traits, L.Checks.TraitRanges, active.Select(o => o[OfficerFields.Gender] <= 1 && o[OfficerFields.Ideology] is >= 1 and <= 6 &&
+                o[OfficerFields.Policy] <= 120 && o[OfficerFields.Compatibility] <= 149), 0.95);
+            Add(Traits, L.Checks.OneOfficeHolder, data.Forces.Keys.Select(force => data.OfficersOf(force)
+                .Select(o => o[OfficerFields.Office]).Where(office => office != OfficerFields.NoOffice).GroupBy(office => office).All(g => g.Count() == 1)), tie: true);
+            // (A ruler who rose by rebellion holds 0, not 없음: 양수 in 203.)
+            Add(Traits, L.Checks.OfficeOnlyVassals, active.Where(o => !OfficerFields.IsVassal(o.Status))
+                .Select(o => o[OfficerFields.Office] is OfficerFields.NoOffice or 0), 0.95, tie: true);
+            var personalities = catalog.Personalities.Select(p => (long)p.Id).ToHashSet();
+            Add(Traits, L.Checks.PersonalityIds, active.SelectMany(o => OfficerFields.Personalities.Select(f => o[f]).Where(id => id != 0))
+                .Select(id => personalities.Count == 0 ? id <= 355 : personalities.Contains(id)), 0.98);
+            var tactics = catalog.Tactics.Select(t => (long)t.Id).ToHashSet();
+            Add(Traits, L.Checks.TacticIds, active.SelectMany(o => OfficerFields.Tactics.Select(f => o[f])).Where(id => id != 0)
+                .Select(id => tactics.Count == 0 ? id <= 200 : tactics.Contains(id)), 0.98);
+
+            // 관계: spouses point at each other; a 의형제 group is named after one of its members; ties name officers.
+            Add(Ties, L.Checks.SpousesMatch, named.Where(o => o[OfficerFields.Spouse] != 0)
+                .Select(o => Officer(o[OfficerFields.Spouse]) is { } spouse && spouse[OfficerFields.Spouse] == o.Id), 0.95, tie: true);
+            Add(Ties, L.Checks.SwornGroups, named.Where(o => o[OfficerFields.Sworn] != 0)
+                .Select(o => Officer(o[OfficerFields.Sworn]) is { } head && head[OfficerFields.Sworn] == o[OfficerFields.Sworn]), 0.95, tie: true);
+            Add(Ties, L.Checks.TiesAreOfficers, named.SelectMany(o => OfficerFields.Likes.Concat(OfficerFields.Dislikes).Select(f => o[f]))
+                .Where(id => id != 0).Select(id => Officer(id) is not null), 0.98, tie: true);
+
+            // 소속: a force's officers are in its corps and a base; its ruler leads it; free officers have no corps.
+            Add(Standing, L.Checks.MembersCorpsBase, members.Select(o => data.ForceOfCorps(o.Corps) > 0 && o.BaseId is >= 1 and <= GameMemory.GateLast), 0.98, tie: true);
+            Add(Standing, L.Checks.Ruler, data.Forces.Values.Where(f => f.RulerId is not (0 or 0xFFFF))
+                .Select(f => Officer(f.RulerId) is { Status: 1 } ruler && data.ForceOfCorps(ruler.Corps) == f.Id), 0.9, tie: true);
+            Add(Standing, L.Checks.FreeHaveNoCorps, active.Where(o => o.Status == 5).Select(o => o.Corps == 0), 0.95, tie: true);
+            var leading = data.Units.Select(u => u.Commander).ToHashSet();
+            // (Many are out on the way or on tasks: in a war in 211 only 35% were home; read from the wrong place, hardly any.)
+            Add(Standing, L.Checks.InsideBase, members.Where(o => !leading.Contains(o.Id)).Select(o => o[OfficerFields.PlaceField] == o.BaseId), 0.2);
+        }
+
+        internal void CheckForces()
+        {
+            // 세력: 친선 with itself is 100; the 군사 and the officers in 정책 slots are its own.
+            ForceRecord[] forces = data.ForceRecords.Values.Where(f => f.Ruler is not (0 or 0xFFFF) && f.Id <= GameMemory.MaxPlayerForce).ToArray();
+            Add(Force, L.Checks.OwnFriendship, forces.Select(f => f[ForceFields.Friendship(f.Id)] == 100));
+            Add(Force, L.Checks.ForceRanges, forces.Select(f => f[ForceFields.Rank] is >= 1 and <= 12 && f[ForceFields.Color] <= 60 && f[ForceFields.Country] <= 100));
+            Add(Force, L.Checks.Strategist, forces.Where(f => f[ForceFields.Strategist] != 0)
+                .Select(f => Officer(f[ForceFields.Strategist]) is { } o && OfficerFields.IsMember(o.Status) && data.ForceOfCorps(o.Corps) == f.Id), 0.9, tie: true);
+            Add(Force, L.Checks.PolicySlots, forces.SelectMany(f => Enumerable.Range(0, ForceFields.PolicyFields.Length)
+                .SelectMany(field => Enumerable.Range(0, ForceFields.PolicySlots).Select(slot => (Force: f.Id, Officer: f[ForceFields.PolicyOfficer(field, slot)]))))
+                .Where(s => s.Officer != 0).Select(s => Officer(s.Officer) is { } o && data.ForceOfCorps(o.Corps) == s.Force), 0.9, tie: true);
+        }
+
+        internal void CheckOtherRecords()
+        {
+            // 명품: a found one is held by an officer.
+            Add(Item, L.Checks.FoundItemOwner, data.Items.Where(i => i.State == ItemFields.Found && i.Owner is > 0 and < 3000).Select(i => Officer(i.Owner) is not null), 0.95, tie: true);
+
+            Add(Item, L.Checks.ItemAbility, data.Items.Select(i => i.Ability <= 5 && i.Bonus <= 100 && (i.Ability != 0 || i.Bonus == 0)), 0.98);
+
+            // 개성: effects of known kinds, and no value without a kind.
+            Add(Personality, L.Checks.PersonalityEffects, data.Personalities.Select(p => Enumerable.Range(0, 2).All(e => p.Kind(e) <= 300 && (p.Kind(e) != 0 || p.Value(e) == 0))), 0.98);
+
+            // 부대: led by an officer, troops and morale in range.
+            Add(Unit, L.Checks.Units, data.Units.Select(u => Officer(u.Commander) is not null &&
+                u[UnitFields.Troops] is >= 1 and <= 60_000 && u[UnitFields.Morale] <= 150), 0.98);
+
+            // 플레이 기록: tutorials within the game's 20, 고대무장 bits only where officers have them (and bit 0, which
+            // both records read on 2026-10-03 held), 전기제패 ranks 0 (S) to 4.
+            if (data.Play is { } play)
+            {
+                ulong known = Enumerable.Range(AncientOfficers.First, AncientOfficers.Last - AncientOfficers.First + 1)
+                    .Select(AncientOfficers.Bit).OfType<int>().Aggregate(1UL, (bits, bit) => bits | 1UL << bit);
+                Add(PlayRecord, L.Checks.PlayRecordRanges, [play.Tutorials >> 20 == 0, (play.Unlocks & ~known) == 0,
+                    !play.Ranks.ContainsAnyExceptInRange((byte)0, (byte)PlayRecordFields.NoRank)]);
+            }
+
+            // 게임 상태 (AUTO(데모) 플레이 중지, 진행 여부): the date reads as a date, the hour as an hour.
+            Add(World, L.Checks.GameDate, [data.Date is not null && data.Hour is >= 0 and < 24]);
+        }
     }
 
     // The facts tying records together that a write would break: those it leaves with more records missing them

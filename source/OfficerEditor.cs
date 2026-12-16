@@ -642,25 +642,17 @@ internal sealed partial class OfficerEditorCard : EditorCard
 
     private int TacticsLearned => keptTactics.Count(id => !forgottenTactics.Contains(id)) + pickedTactics.Count;
 
-    private void ToggleTactic(int id)
-    {
-        if (!pickedTactics.Remove(id))
-        {
-            if (!RoomForTactic()) return;
-            pickedTactics.Add(id);
-        }
-        tacticNote.Text = "";
-        Mark();
-    }
+    private void ToggleTactic(int id) => ToggleTacticSelection(pickedTactics, id, forgotten: false);
 
-    // A tactic beyond the common ones can be forgotten, and taken back while the card is open.
-    private void ToggleKept(int id)
+    // An uncommon tactic is selected by default. The set stores only exceptions.
+    private void ToggleKept(int id) => ToggleTacticSelection(forgottenTactics, id, forgotten: true);
+
+    private void ToggleTacticSelection(HashSet<int> set, int id, bool forgotten)
     {
-        if (!forgottenTactics.Add(id))
-        {
-            if (!RoomForTactic()) return;
-            forgottenTactics.Remove(id);
-        }
+        bool present = set.Contains(id);
+        if (present == forgotten && !RoomForTactic()) return;
+        if (present) set.Remove(id);
+        else set.Add(id);
         tacticNote.Text = "";
         Mark();
     }

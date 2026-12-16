@@ -208,8 +208,8 @@ internal sealed partial class MapSurface
         long bytes = profile ? GC.GetAllocatedBytesForCurrentThread() : 0;
         if (snapshot is not { } data)
         {
-            foreach (var token in unitTokens) { token.Others.Clear(); spareStacks.Add(token.Others); }
-            unitTokens.Clear(); layoutSteady = false; UnitProfile = default;
+            ClearUnitTokens();
+            UnitProfile = default;
             return;
         }
         double pixelsPerDip = WM.VisualTreeHelper.GetDpi(units).PixelsPerDip;

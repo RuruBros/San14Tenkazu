@@ -110,6 +110,15 @@ internal sealed class OfficerDeath(World w, OfficerLifecycle officers, CommandSt
         p.Bytes[0xE6] = 9; // 0x241C30 clamps its status argument into 0..9.
         if (Objects.ForceValid(force) && force.Index != 51 && (uint)(force.Index - 46) > 4)
             Word(force, 0x1BE, Math.Clamp(force.I16(0x1BE) - Math.Max(1, fame) * GeneralPopularityLoss, -1000, 1000));
+        RemoveRelations(p, leader);
+        if (Objects.Valid(w, home)) OfficerCapture.AssignGovernor(w, home, OfficerCapture.SelectGovernor(w, home));
+        if (retainedCorps is not null) lifecycle!.CheckSurvivingForce(retainedCorps);
+        w.List(Lists.OfficerList).RemoveAll(n => ReferenceEquals(n[0], p));
+        return 0;
+    }
+
+    private void RemoveRelations(Rec p, Rec leader)
+    {
         var sworn = new List<Rec>();
         foreach (Rec other in w.Table(Tables.Officers))
         {
@@ -126,10 +135,6 @@ internal sealed class OfficerDeath(World w, OfficerLifecycle officers, CommandSt
             int id = Math.Min(sworn[0].U16(0x10), (ushort)6000);
             foreach (Rec other in sworn) Word(other, 0xBC, id);
         }
-        if (Objects.Valid(w, home)) OfficerCapture.AssignGovernor(w, home, OfficerCapture.SelectGovernor(w, home));
-        if (retainedCorps is not null) lifecycle!.CheckSurvivingForce(retainedCorps);
-        w.List(Lists.OfficerList).RemoveAll(n => ReferenceEquals(n[0], p));
-        return 0;
     }
 
     // 0x233440 counts pending final removal and deferred destruction, including a normal attacker of a base.

@@ -25,6 +25,14 @@ internal sealed partial class EditorWindow
         aiRetry.Tick += async (_, _) => { if (!busy) await ReapplyAiAsync(); };
     }
 
+    private void ReleaseAiView()
+    {
+        map.DetachAi();
+        aiView = null;
+        aiTrees = null;
+        aiStamp = "";
+    }
+
     private async Task OpenAiAsync()
     {
         if (busy) return;
@@ -43,9 +51,9 @@ internal sealed partial class EditorWindow
             ReportError(ex);
             return;
         }
-        aiView = new AiView(trees, () => game, WriteAiAsync, extensions, WriteAiExtensionsAsync, aiStamp);
-        aiView.ExpandedChanged += _ => map.ShowAi(aiView);
-        aiView.CloseClicked += () => map.HideAi();
+        var view = aiView = new AiView(trees, () => game, WriteAiAsync, extensions, WriteAiExtensionsAsync, aiStamp);
+        view.ExpandedChanged += _ => map.ShowAi(view);
+        view.CloseClicked += map.HideAi;
         map.ShowAi(aiView);
     }
 

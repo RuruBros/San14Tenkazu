@@ -208,14 +208,7 @@ internal static partial class GameMemory
             // even if WriteBytes reports a failure. Only unpublished allocations can be freed.
             allocation.MarkPublished();
             WriteBytes(handle, slot, BitConverter.GetBytes(code));
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (true)
-            {
-                reached = ReadBytes(handle, data, 1)[0];
-                if (reached is StubDone or StubSkipped) break;
-                if (clock.ElapsedMilliseconds > (reached == StubRunning ? CallWait : FrameWait)) break;
-                Thread.Sleep(StubPoll);
-            }
+            reached = WaitForFrameResult(handle, data);
         }
         finally
         {
@@ -236,13 +229,28 @@ internal static partial class GameMemory
                 if (native is not null && !restored) throw AccessError(L.Connection.EditPageChanged);
             }
         }
-        return reached switch
+        return FrameResult(handle, data, reached);
+    }
+
+    private static byte WaitForFrameResult(IntPtr handle, ulong data)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            byte reached = ReadBytes(handle, data, 1)[0];
+            if (reached is StubDone or StubSkipped) return reached;
+            if (clock.ElapsedMilliseconds > (reached == StubRunning ? CallWait : FrameWait)) return reached;
+            Thread.Sleep(StubPoll);
+        }
+    }
+
+    private static (string? Why, int Result) FrameResult(IntPtr handle, ulong data, byte reached) =>
+        reached switch
         {
             StubDone => (null, BitConverter.ToInt32(ReadBytes(handle, data + StubResult, 4))),
             StubSkipped => (L.Calls.WhySkipped, 0),
             _ => (L.Calls.WhyNoFrame((reached == StubRunning ? CallWait : FrameWait) / 1000), 0),
         };
-    }
 
     private static bool CodeIs(IntPtr handle, ulong address, byte[] start) =>
         ReadBytes(handle, address, start.Length).AsSpan().SequenceEqual(start);

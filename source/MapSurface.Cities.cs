@@ -332,6 +332,20 @@ internal sealed partial class MapSurface
             }
             spots.Add((spot, L.Map.LandmarkTip(CityNames.Landmarks[id]) + (owner > 0 ? (" · " + L.Map.Territory(data.ForceName(owner))) : ""), 0, null));
         }
+        PlaceFacilities(dc, data, pixelsPerDip, s, placeName);
+        foreach (int tile in MapTerrain.TilesOf(MapTerrain.Port, snapshot?.Terrain))
+        {
+            if (!OnScreen(tile, out W.Point p, 20, 20) || ModelOnScreen(tile, 14) is not null || !MapArt.Has(MapArt.Port)) continue;
+            iconDraws.Add(() =>
+            {
+                dc.DrawEllipse(IconBack, null, p, 8 * s, 8 * s);
+                MapArt.Draw(dc, MapArt.Port, System.Drawing.Color.White, new W.Rect(p.X - 6 * s, p.Y - 6 * s, 12 * s, 12 * s));
+            });
+        }
+    }
+
+    private void PlaceFacilities(IMapCanvas dc, GameSnapshot data, double pixelsPerDip, double s, double placeName)
+    {
         // Facilities forces built, as the game marks them: its icon in the builder's colour on top of the model
         // with the name beside it; walls (토성·석벽·철쇄) by their name alone. Unlike the game, which hides other
         // forces' traps, every trap shows (the user's choice: an editor shows what is there).
@@ -379,15 +393,6 @@ internal sealed partial class MapSurface
             spots.Add((model is { } shown ? W.Rect.Union(spot, shown) : spot,
                 $"{MapArt.FacilityName(facility.Kind)} · {data.ForceName(facility.Force)} · {durability}" + (facility.Built ? "" : (" · " + L.Map.Building)),
                 0, facility.Building is not null ? FacilityTarget.Of(facility) : null));
-        }
-        foreach (int tile in MapTerrain.TilesOf(MapTerrain.Port, snapshot?.Terrain))
-        {
-            if (!OnScreen(tile, out W.Point p, 20, 20) || ModelOnScreen(tile, 14) is not null || !MapArt.Has(MapArt.Port)) continue;
-            iconDraws.Add(() =>
-            {
-                dc.DrawEllipse(IconBack, null, p, 8 * s, 8 * s);
-                MapArt.Draw(dc, MapArt.Port, System.Drawing.Color.White, new W.Rect(p.X - 6 * s, p.Y - 6 * s, 12 * s, 12 * s));
-            });
         }
     }
 

@@ -520,7 +520,7 @@ internal sealed partial class MapSurface : WC.Grid
         dateChip.Visibility = data?.Date is null ? W.Visibility.Collapsed : W.Visibility.Visible;
         byte[] oldTerrain = TerrainTypes;
         snapshot = data;
-        if (data is null) portraitSprites.Clear();
+        if (data is null) ClearUnitCaches();
         if (!ReferenceEquals(oldTerrain, TerrainTypes))
         {
             tiles.SetTerrain(TerrainTypes); ground.SetTerrain(TerrainTypes);

@@ -377,6 +377,7 @@ internal sealed partial class GameSnapshot
 internal sealed record RecordEdit(RecordKind Kind, ulong Address, byte[] Expected, string Label, IReadOnlyList<FieldChange> Changes,
     IReadOnlyList<SlotRestart>? Restarts = null, MilitaryPointGuard? MilitaryPoints = null)
 {
+    internal bool RequireUnchanged { get; init; }
     internal RuntimeRuleSettings? ExpectedRuntimeRules { get; init; }
     internal IReadOnlyDictionary<int, AiSlot>? AiSlots { get; init; }
 }
@@ -972,22 +973,22 @@ internal static partial class GameMemory
     // record is compared with edit.Expected right before it is written: an edit that changes a linked field
     // (LinkedFields) is refused when any linked field of its record has moved since, and a plain value the game
     // changed meanwhile is written over and returned, to be reported.
-    internal static IReadOnlyList<string> Apply(GameIdentity identity, IReadOnlyList<RecordEdit> edits, string? runtimeReceipt = null,
+    internal static WriteResult Apply(GameIdentity identity, IReadOnlyList<RecordEdit> edits, RuntimeRulePreferenceFile? preferences = null,
         GameLayout? expectedLayout = null)
     {
         if (identity.DataProfile is { } profile)
         {
             if (edits.Count > 0 && edits.All(edit => edit.Kind is RecordKind.AiNode or RecordKind.AiArgs))
-                return ApplyProfiledAiEdits(identity, expectedLayout, edits);
+                return new(ApplyProfiledAiEdits(identity, expectedLayout, edits), edits);
             ProfiledEdits.RequireFields(profile, edits);
             if (expectedLayout is null) throw new InvalidOperationException(L.Errors.StateMoved);
             return WithProfiledEditSession(identity, expectedLayout, (handle, data) =>
-                ApplyProfiledEdits(handle, identity, profile, expectedLayout, data, edits));
+                ApplyProfiledEdits(handle, identity, profile, expectedLayout, data, edits, preferences: preferences));
         }
-        lock (RuntimeRuleLock) return ApplyWithRecoveryEdits(identity, edits, runtimeReceipt);
+        lock (RuntimeRuleLock) return ApplyWithRecoveryEdits(identity, edits, preferences);
     }
 
-    private static IReadOnlyList<string> ApplyWithRecoveryEdits(GameIdentity identity, IReadOnlyList<RecordEdit> edits, string? runtimeReceipt)
+    private static WriteResult ApplyWithRecoveryEdits(GameIdentity identity, IReadOnlyList<RecordEdit> edits, RuntimeRulePreferenceFile? preferences)
     {
         if (identity.Verified) RequirePlayingSession(identity);
         GameCapabilities.Require(identity, GameFeature.DataWrite);
@@ -1003,22 +1004,38 @@ internal static partial class GameMemory
                 foreach (var expected in edits.Select(e => e.ExpectedRuntimeRules).OfType<RuntimeRuleSettings>().Distinct())
                     RuntimeRulePatches.VerifyFull((address, length) => ReadBytes(handle, address, length), identity.ModuleBase, expected);
             var memory = new ProcessMemory(handle);
-            var storage = identity.Verified && runtimeReceipt is not null && edits.Any(e => e.Kind == RecordKind.Officer) ? ReadCurrentLayout(identity) : null;
-            var history = storage is not null ? new SaveRestoreEdits(SaveRestoreEdits.PathFor(runtimeReceipt!), identity, storage) : null;
-            return Apply(memory, identity.Classes, edits, history is null ? null : () =>
+            var storage = identity.Verified && preferences is not null && edits.Any(e => e.Kind == RecordKind.Officer) ? ReadCurrentLayout(identity) : null;
+            return ApplyWithHistory(memory, identity, edits, storage, preferences, () =>
             {
-                if (!IsSameGame(identity) || SaveRestoreEdits.Scope.For(identity, storage!) != SaveRestoreEdits.Scope.For(identity, ReadCurrentLayout(identity)))
+                if (storage is not null && (!IsSameGame(identity) ||
+                    SaveRestoreEdits.Scope.For(identity, storage) != SaveRestoreEdits.Scope.For(identity, ReadCurrentLayout(identity))))
                     throw new InvalidOperationException(L.RuntimeErrors.Loading);
-                history.Record(memory, edits);
             });
         }
         finally { CloseHandle(handle); }
     }
 
-    // The write itself, on the game's memory or (in the tests) on records made up in memory.
-    internal static IReadOnlyList<string> Apply(IRecordMemory memory, GameClasses classes, IReadOnlyList<RecordEdit> edits, Action? commit = null)
+    // Persist deletion evidence only after validation, still inside the write's rollback boundary.
+    internal static WriteResult ApplyWithHistory(IRecordMemory memory, GameIdentity identity, IReadOnlyList<RecordEdit> edits,
+        GameLayout? storage, RuntimeRulePreferenceFile? preferences, Action validate)
+    {
+        var history = storage is not null && preferences is not null && edits.Any(e => e.Kind == RecordKind.Officer)
+            ? new SaveRestoreEdits(SaveRestoreEdits.PathFor(preferences.For(identity).ReceiptPath(identity)), identity, storage) : null;
+        return ApplyTracked(memory, identity.Classes, edits, () =>
+        {
+            validate();
+            history?.Record(memory, edits);
+        });
+    }
+
+    internal sealed record WriteResult(IReadOnlyList<string> Overwritten, IReadOnlyList<RecordEdit> Written);
+    internal static IReadOnlyList<string> Apply(IRecordMemory memory, GameClasses classes, IReadOnlyList<RecordEdit> edits, Action? commit = null) =>
+        ApplyTracked(memory, classes, edits, commit).Overwritten;
+
+    internal static WriteResult ApplyTracked(IRecordMemory memory, GameClasses classes, IReadOnlyList<RecordEdit> edits, Action? commit = null)
     {
         var undo = new WriteRecovery(memory, classes);
+        var originals = new Dictionary<ulong, byte[]>();
         var written = new HashSet<ulong>();   // fields this call has written: a later edit of the record finds them changed
         var overwritten = new List<string>();
         try
@@ -1028,6 +1045,9 @@ internal static partial class GameMemory
                 if (edit.Changes.Count == 0) continue;
                 byte[] before = ReadCheckedRecord(memory, classes, edit);
                 CheckEditChanges(edit, before, written, overwritten);
+                // WriteRecovery mutates its working image after every field. Preserve the first image per address.
+                if (!originals.ContainsKey(edit.Address))
+                    originals.Add(edit.Address, before.AsSpan().SequenceEqual(edit.Expected) ? edit.Expected : (byte[])before.Clone());
                 // A 개성 slot goes in with what its old 개성 had going cleared, as the game writes one; a change to
                 // the play record raises its change mark, as the game's own setters do.
                 List<FieldChange> along = edit.Kind switch
@@ -1051,8 +1071,10 @@ internal static partial class GameMemory
                 }
                 RestartSlots(memory, classes, edit, undo);
             }
+            var result = new WriteResult(overwritten, edits.Where(e => e.Changes.Count > 0)
+                .Select(e => ReferenceEquals(e.Expected, originals[e.Address]) ? e : e with { Expected = originals[e.Address] }).ToArray());
             commit?.Invoke();
-            return overwritten;
+            return result;
         }
         catch (Exception failure)
         {
@@ -1073,6 +1095,8 @@ internal static partial class GameMemory
     {
         bool Moved(FieldDef field) => !written.Contains(edit.Address + (ulong)field.Offset) && field.Read(before) != field.Read(edit.Expected);
         IReadOnlyList<FieldDef> linked = LinkedFields.Of(edit.Kind);
+        if (edit.RequireUnchanged && edit.Changes.Select(c => c.Field).Where(Moved).ToArray() is { Length: > 0 } changed)
+            throw new StaleEditException(edit.Label, changed.Select(f => f.Label));
         if (edit.Changes.Where(c => ForceFields.IsAgreement(c.Field)).Select(c => c.Field).Where(Moved).ToList() is { Count: > 0 } treaties)
             throw new StaleEditException(edit.Label, treaties.Select(f => $"{f.Label} {f.Read(edit.Expected):N0} → {f.Read(before):N0}"));
         if (edit.Changes.Any(c => linked.Contains(c.Field)) && linked.Where(Moved).ToList() is { Count: > 0 } moved)
@@ -1431,6 +1455,22 @@ internal static partial class GameMemory
     {
         if ((protection & 0x101) != 0) return false;
         return (protection & 0xFF) is 0x02 or 0x04 or 0x08 or 0x20 or 0x40 or 0x80;
+    }
+
+    private static void RequireOfficerCommand(GameIdentity identity, GameLayout layout, ulong command)
+    {
+        if (!GameCommandProfile.Supports(identity, command)) throw new InvalidOperationException(L.Calls.WhyUnverified);
+        if (!IsSameGame(identity) || !layout.SameStorage(ReadCurrentLayout(identity)))
+            throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
+        if (ReadPace(identity, layout) != GamePace.Paused) throw new InvalidOperationException(L.Transfers.PauseRequired);
+    }
+
+    private static T ReadOfficerCommand<T>(GameIdentity identity, GameLayout layout, ulong command, Func<IRecordMemory, T> read)
+    {
+        RequireOfficerCommand(identity, layout, command);
+        IntPtr handle = OpenRead(identity.ProcessId);
+        try { return read(new ProcessMemory(handle)); }
+        finally { CloseHandle(handle); }
     }
 
     private static IntPtr OpenRead(int processId)

@@ -538,8 +538,19 @@ internal sealed partial class EditorWindow
     {
         if (busy || ruleKept?.Profile is not { } profile || officeRuleSnapshot is null || officeEditor.Target is null) return;
         OfficeRecord record = officeRuleSnapshot.Record(officeEditor.Office);
-        if (!Confirm(L.Rules.RestoreAsk(record.Name))) return;
-        RuleChange[] changes = OfficeRules.Fields.Select(f => new RuleChange(OfficeRules.Key(record.Id, f), record.Value(f), profile.Default(OfficeRules.Key(record.Id, f)))).ToArray();
+        await RestoreRuleFieldsAsync(profile, record.Name, OfficeRules.Fields,
+            field => OfficeRules.Key(record.Id, field), field => record.Value(field));
+    }
+
+    private async Task RestoreRuleFieldsAsync<T>(RuleProfile profile, string name, IEnumerable<T> fields,
+        Func<T, RuleKey> keyOf, Func<T, int> read)
+    {
+        if (!Confirm(L.Rules.RestoreAsk(name))) return;
+        var changes = fields.Select(field =>
+        {
+            var key = keyOf(field);
+            return new RuleChange(key, read(field), profile.Default(key));
+        }).ToArray();
         await WriteRuleAsync(changes, profile.WithChanges(changes, restoreDefaults: true), L.Rules.Restore);
     }
     private List<GameTable.Row> OfficeRows()
@@ -624,9 +635,8 @@ internal sealed partial class EditorWindow
     {
         if (busy || ruleKept?.Profile is not { } profile || tacticRuleSnapshot is null || tacticEditor.Target is null) return;
         TacticRecord record = tacticRuleSnapshot.Record(tacticEditor.Tactic);
-        if (!Confirm(L.Rules.RestoreAsk(record.Name))) return;
-        RuleChange[] changes = TacticRules.Fields.Select(f => new RuleChange(TacticRules.Key(record.Id, f), record.Value(f), profile.Default(TacticRules.Key(record.Id, f)))).ToArray();
-        await WriteRuleAsync(changes, profile.WithChanges(changes, restoreDefaults: true), L.Rules.Restore);
+        await RestoreRuleFieldsAsync(profile, record.Name, TacticRules.Fields,
+            field => TacticRules.Key(record.Id, field), field => record.Value(field));
     }
     private List<GameTable.Row> TacticRows()
     {

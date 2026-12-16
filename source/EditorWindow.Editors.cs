@@ -1,5 +1,3 @@
-using System.Drawing.Imaging;
-using WM = System.Windows.Media;
 using WMI = System.Windows.Media.Imaging;
 
 namespace San14Tenkazu;
@@ -623,7 +621,7 @@ internal sealed partial class EditorWindow
         portraitLoad = Task.Run(() =>
         {
             using Bitmap? portrait = library.Portrait(face);
-            return portrait is null ? null : ImageOf(portrait);
+            return portrait is null ? null : MapView.CopyBitmap(portrait, premultiplied: false);
         });
         portraitLoad.ContinueWith(task => Dispatcher.InvokeAsync(() =>
         {
@@ -635,18 +633,6 @@ internal sealed partial class EditorWindow
     }
 
     // A bitmap as a frozen WPF image (made on any thread).
-    private static WMI.BitmapSource ImageOf(Bitmap bitmap)
-    {
-        BitmapData data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            var image = WMI.BitmapSource.Create(bitmap.Width, bitmap.Height, 96, 96, WM.PixelFormats.Bgra32, null, data.Scan0, data.Stride * bitmap.Height, data.Stride);
-            image.Freeze();
-            return image;
-        }
-        finally { bitmap.UnlockBits(data); }
-    }
-
     // ---- [변경 적용] ----------------------------------------------------------------------------------
 
     private bool CanWrite(out GameSnapshot data)
@@ -677,27 +663,25 @@ internal sealed partial class EditorWindow
         return await WriteCardPlanAsync(forceEditor, ForceEdits.Plan(data, forceEditor.Force, forceEditor.Changes(), friendships, alliances, military));
     }
 
-    private async Task<bool> ApplyCityAsync()
+    private delegate T? ReadChanges<T>(out string error) where T : class;
+
+    private async Task<bool> ApplyChangesAsync<T>(ReadChanges<T> read, Func<GameSnapshot, T, EditPlan> plan,
+        Func<EditPlan, Task<bool>> write) where T : class
     {
         if (!CanWrite(out GameSnapshot data)) return false;
-        if (cityEditor.Changes(out string error) is not { } request)
+        if (read(out string error) is not { } request)
         {
             status.Text = error;
             return false;
         }
-        return await WriteCardPlanAsync(cityEditor, CityEdits.Plan(data, cityEditor.City, request));
+        return await write(plan(data, request));
     }
 
-    private async Task<bool> ApplyGateAsync()
-    {
-        if (!CanWrite(out GameSnapshot data)) return false;
-        if (gateEditor.Changes(out string error) is not { } request)
-        {
-            status.Text = error;
-            return false;
-        }
-        return await WriteCardPlanAsync(gateEditor, GateEdits.Plan(data, gateEditor.Gate, request));
-    }
+    private Task<bool> ApplyCityAsync() => ApplyChangesAsync<CityEdits.Request>(cityEditor.Changes,
+        (data, request) => CityEdits.Plan(data, cityEditor.City, request), plan => WriteCardPlanAsync(cityEditor, plan));
+
+    private Task<bool> ApplyGateAsync() => ApplyChangesAsync<GateEdits.Request>(gateEditor.Changes,
+        (data, request) => GateEdits.Plan(data, gateEditor.Gate, request), plan => WriteCardPlanAsync(gateEditor, plan));
 
     private async Task<bool> ApplyFacilityAsync()
     {
@@ -710,28 +694,15 @@ internal sealed partial class EditorWindow
         return await WritePlanAsync(FacilityEdits.Plan(data, target.Index, target.Kind, target.Tile, target.Force, durability));
     }
 
-    private async Task<bool> ApplyOfficerAsync()
-    {
-        if (!CanWrite(out GameSnapshot data)) return false;
-        if (officerEditor.Changes(out string error) is not { } request)
-        {
-            status.Text = error;
-            return false;
-        }
-        return await WritePlanAsync(OfficerEdits.Plan(data, officerEditor.OfficerId, request));
-    }
+    private Task<bool> ApplyOfficerAsync() => ApplyChangesAsync<OfficerEdits.Request>(officerEditor.Changes,
+        (data, request) => OfficerEdits.Plan(data, officerEditor.OfficerId, request), WritePlanAsync);
 
-    private async Task<bool> ApplyUnitAsync()
-    {
-        if (!CanWrite(out GameSnapshot data)) return false;
-        if (unitEditor.Changes(out string error) is not { } changes)
+    private Task<bool> ApplyUnitAsync() => ApplyChangesAsync<List<FieldChange>>(unitEditor.Changes,
+        (data, changes) =>
         {
-            status.Text = error;
-            return false;
-        }
-        (int slot, int commander) = unitEditor.Unit;
-        return await WritePlanAsync(UnitEdits.Plan(data, slot, commander, changes));
-    }
+            (int slot, int commander) = unitEditor.Unit;
+            return UnitEdits.Plan(data, slot, commander, changes);
+        }, WritePlanAsync);
 
     // A 개성's values reach every officer who has it: the write is asked about with how many.
     private async Task<bool> ApplyPersonalityAsync()
@@ -747,16 +718,8 @@ internal sealed partial class EditorWindow
         return await WritePlanAsync(plan);
     }
 
-    private async Task<bool> ApplyItemAsync()
-    {
-        if (!CanWrite(out GameSnapshot data)) return false;
-        if (itemEditor.Changes(out string error) is not { } changes)
-        {
-            status.Text = error;
-            return false;
-        }
-        return await WritePlanAsync(ItemEdits.Plan(data, itemEditor.Item, changes));
-    }
+    private Task<bool> ApplyItemAsync() => ApplyChangesAsync<List<FieldChange>>(itemEditor.Changes,
+        (data, changes) => ItemEdits.Plan(data, itemEditor.Item, changes), WritePlanAsync);
 
     private async Task<bool> WritePlanAsync(EditPlan plan)
     {

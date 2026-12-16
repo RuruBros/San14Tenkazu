@@ -24,10 +24,20 @@ internal static class Undo
     // putting the rest back would no longer fit. Moved: plain values it changed, to ask about.
     internal sealed record Check(List<RecordEdit> Edits, List<string> Missing, List<string> LinkedMoved, List<(RecordEdit Edit, FieldChange Change, string Note)> Moved)
     {
-        // The edits without the plain values the game changed since: those keep what the game has now.
-        internal List<RecordEdit> KeepingMoved() =>
-            Edits.Select(e => e with { Changes = e.Changes.Where(c => !Moved.Any(m => m.Edit == e && m.Change == c)).ToList() })
+        internal List<RecordEdit> KeepingMoved()
+        {
+            var keep = Moved.Select(m => (m.Edit.Address, m.Change.Field)).ToHashSet();
+            foreach (var edit in Edits.Where(e => e.Kind == RecordKind.Officer))
+                foreach (var ability in OfficerFields.Abilities)
+                {
+                    var experience = OfficerFields.ExperienceOf(ability);
+                    if (!keep.Contains((edit.Address, ability)) && !keep.Contains((edit.Address, experience))) continue;
+                    keep.Add((edit.Address, ability));
+                    keep.Add((edit.Address, experience));
+                }
+            return Edits.Select(e => e with { Changes = e.Changes.Where(c => !keep.Contains((e.Address, c.Field))).ToList() })
                 .Where(e => e.Changes.Count > 0).ToList();
+        }
     }
 
     // fresh gives a record's bytes now, null when it is gone.
@@ -51,7 +61,12 @@ internal static class Undo
             foreach (FieldChange change in edit.Changes)
                 if (!linked.Contains(change.Field) && change.Field.Read(now) is var value && value != change.Field.Read(edit.Expected) && value != change.Value)
                     check.Moved.Add((edit, change, L.Edits.MovedSinceWrite(edit.Label, change.Field.Label, change.Field.Read(edit.Expected), value, change.Value)));
-            check.Edits.Add(edit);
+            // The prompt describes this exact observation. A later change must invalidate the answer.
+            check.Edits.Add(edit with
+            {
+                Expected = now.AsSpan().SequenceEqual(edit.Expected) ? edit.Expected : (byte[])now.Clone(),
+                RequireUnchanged = true
+            });
         }
         return check;
     }

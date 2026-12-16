@@ -21,6 +21,7 @@ internal static partial class RenderChecks
             if (args is ["--installation-diagnostics", ..]) { CheckInstallationDiagnostics(args[1..]); return 0; }
             if (args.Contains("--loaded-geography")) { var paths = args.Where(a => !a.StartsWith("--")).ToArray(); CheckLoadedGeography(paths[0], paths.ElementAtOrDefault(1), paths.ElementAtOrDefault(2)); return 0; }
             if (args.Contains("--map-reload")) { MapReloadChecks.Run(args.First(a => !a.StartsWith("--"))); return 0; }
+            if (args is ["--edit-regressions", var editOutput]) { CheckEditRegressions(editOutput); return 0; }
             if (args.Contains("--memory-lifetimes")) { CheckMemoryLifetimes(args.First(a => !a.StartsWith("--"))); return 0; }
             if (args.Contains("--refresh-load")) { CheckRefreshLoad(args.First(a => !a.StartsWith("--"))); return 0; }
             if (args.Contains("--refresh-regressions")) { CheckRefreshRegressions(args.First(a => !a.StartsWith("--"))); return 0; }

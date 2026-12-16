@@ -78,20 +78,7 @@ internal sealed class GpuModels : IDisposable
 
     private GameModels.Sprite? Render(List<GameModels.Triangle> triangles, double pixelsPerUnit, float tilt, float yaw)
     {
-        float a = tilt * MathF.PI / 180, cos = MathF.Cos(a), sin = MathF.Sin(a), lift = MathF.Tan(a);
-        Matrix4x4 turn = Matrix4x4.CreateRotationY(yaw * MathF.PI / 180);
-        Vector3 Project(Vector3 p)
-        {
-            p = Vector3.Transform(p, turn);
-            return new Vector3(p.X, p.Z - p.Y * lift, p.Y * cos + p.Z * sin);
-        }
-        var projected = new Vector3[triangles.Count * 3];
-        for (int i = 0; i < triangles.Count; i++)
-        {
-            projected[i * 3] = Project(triangles[i].A);
-            projected[i * 3 + 1] = Project(triangles[i].B);
-            projected[i * 3 + 2] = Project(triangles[i].C);
-        }
+        var projected = ProjectTriangles(triangles, tilt, yaw);
         float minX = projected.Min(p => p.X), maxX = projected.Max(p => p.X), minY = projected.Min(p => p.Y), maxY = projected.Max(p => p.Y);
         const int ss = 2;
         float scale = (float)(pixelsPerUnit / GameModels.GameUnitsPerWorldUnit) * ss;
@@ -138,25 +125,7 @@ internal sealed class GpuModels : IDisposable
                 for (int bx = x0 / BinSize; bx <= x1 / BinSize; bx++)
                     counts[by * columns + bx]++;
         }
-        var ranges = new uint[counts.Length * 2];
-        int indexCount = 0;
-        for (int i = 0; i < counts.Length; i++)
-        {
-            ranges[i * 2] = (uint)indexCount; ranges[i * 2 + 1] = (uint)counts[i];
-            indexCount += counts[i]; counts[i] = 0;
-        }
-        var indices = new uint[Math.Max(1, indexCount)];
-        for (int i = 0; i < boxes.Length; i++)
-        {
-            if (MathF.Abs(data[i * 8].W) < 1e-6f) continue;
-            var box = boxes[i];
-            for (int by = box.Y0 / BinSize; by <= box.Y1 / BinSize; by++)
-                for (int bx = box.X0 / BinSize; bx <= box.X1 / BinSize; bx++)
-                {
-                    int bin = by * columns + bx;
-                    indices[ranges[bin * 2] + counts[bin]++] = (uint)i;
-                }
-        }
+        var (ranges, indices) = IndexBins(columns, counts, boxes, data);
         var pixels = new uint[Math.Max(1, pixelCount)];
         foreach (var texture in textures) texture.Key.Pixels.CopyTo(pixels, texture.Value);
         using var triangleBuffer = device.CreateBuffer(data, BindFlags.ShaderResource, ResourceUsage.Immutable);
@@ -186,28 +155,78 @@ internal sealed class GpuModels : IDisposable
             context.Dispatch((uint)((w + 7) / 8), (uint)((h + 7) / 8), 1);
             context.CSSetUnorderedAccessView(0, null);
             context.CopyResource(staging, target);
-            MappedSubresource mapped = context.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
-            var result = new uint[w * h];
-            var row = new int[w];
-            try
-            {
-                for (int y = 0; y < h; y++)
-                {
-                    Marshal.Copy(IntPtr.Add(mapped.DataPointer, y * (int)mapped.RowPitch), row, 0, w);
-                    for (int x = 0; x < w; x++)
-                    {
-                        uint c = (uint)row[x];
-                        result[y * w + x] = (c & 0xFF00FF00) | (c & 0xFF) << 16 | (c >> 16 & 0xFF);
-                    }
-                }
-            }
-            finally { context.Unmap(staging, 0); }
-            var image = WMI.BitmapSource.Create(w, h, 96, 96, WM.PixelFormats.Pbgra32, null, result, w * 4);
-            image.Freeze();
+            var image = ReadImage(staging, w, h);
             return new GameModels.Sprite(image, new W.Rect((minX - 1f / scale * ss) / GameModels.GameUnitsPerWorldUnit,
                 (minY - 1f / scale * ss) / GameModels.GameUnitsPerWorldUnit, w / pixelsPerUnit, h / pixelsPerUnit));
         }
         finally { context.ClearState(); }
+    }
+
+    private static Vector3[] ProjectTriangles(List<GameModels.Triangle> triangles, float tilt, float yaw)
+    {
+        float a = tilt * MathF.PI / 180, cos = MathF.Cos(a), sin = MathF.Sin(a), lift = MathF.Tan(a);
+        Matrix4x4 turn = Matrix4x4.CreateRotationY(yaw * MathF.PI / 180);
+        Vector3 Project(Vector3 p)
+        {
+            p = Vector3.Transform(p, turn);
+            return new Vector3(p.X, p.Z - p.Y * lift, p.Y * cos + p.Z * sin);
+        }
+        var projected = new Vector3[triangles.Count * 3];
+        for (int i = 0; i < triangles.Count; i++)
+        {
+            projected[i * 3] = Project(triangles[i].A);
+            projected[i * 3 + 1] = Project(triangles[i].B);
+            projected[i * 3 + 2] = Project(triangles[i].C);
+        }
+        return projected;
+    }
+
+    private static (uint[] Ranges, uint[] Indices) IndexBins(int columns, int[] counts,
+        (int X0, int Y0, int X1, int Y1)[] boxes, Vector4[] data)
+    {
+        var ranges = new uint[counts.Length * 2];
+        int indexCount = 0;
+        for (int i = 0; i < counts.Length; i++)
+        {
+            ranges[i * 2] = (uint)indexCount; ranges[i * 2 + 1] = (uint)counts[i];
+            indexCount += counts[i]; counts[i] = 0;
+        }
+        var indices = new uint[Math.Max(1, indexCount)];
+        for (int i = 0; i < boxes.Length; i++)
+        {
+            if (MathF.Abs(data[i * 8].W) < 1e-6f) continue;
+            var box = boxes[i];
+            for (int by = box.Y0 / BinSize; by <= box.Y1 / BinSize; by++)
+                for (int bx = box.X0 / BinSize; bx <= box.X1 / BinSize; bx++)
+                {
+                    int bin = by * columns + bx;
+                    indices[ranges[bin * 2] + counts[bin]++] = (uint)i;
+                }
+        }
+        return (ranges, indices);
+    }
+
+    private WMI.BitmapSource ReadImage(ID3D11Texture2D staging, int w, int h)
+    {
+        var result = new uint[w * h];
+        var row = new int[w];
+        MappedSubresource mapped = context.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+        try
+        {
+            for (int y = 0; y < h; y++)
+            {
+                Marshal.Copy(IntPtr.Add(mapped.DataPointer, y * (int)mapped.RowPitch), row, 0, w);
+                for (int x = 0; x < w; x++)
+                {
+                    uint c = (uint)row[x];
+                    result[y * w + x] = (c & 0xFF00FF00) | (c & 0xFF) << 16 | (c >> 16 & 0xFF);
+                }
+            }
+        }
+        finally { context.Unmap(staging, 0); }
+        var image = WMI.BitmapSource.Create(w, h, 96, 96, WM.PixelFormats.Pbgra32, null, result, w * 4);
+        image.Freeze();
+        return image;
     }
 
     public void Dispose() { toneView.Dispose(); tones.Dispose(); frame.Dispose(); shader.Dispose(); context.Dispose(); device.Dispose(); }

@@ -24,6 +24,27 @@ internal sealed partial class MapSurface
     private W.Point shieldCenter;
     private double shieldScale, shieldDpi;
 
+    private void ClearUnitCaches()
+    {
+        surnameSnapshot = markSnapshot = shieldSnapshot = null;
+        unitSurnames.Clear();
+        unitForceMarks.Clear();
+        portraitSprites.Clear();
+        unitOrderKey = default;
+        layoutOrder = unitOrder = [];
+        shieldBanners.Clear();
+        shieldDraws.Clear();
+        shieldForces.Clear();
+        ClearUnitTokens();
+    }
+
+    private void ClearUnitTokens()
+    {
+        foreach (var token in unitTokens) { token.Others.Clear(); spareStacks.Add(token.Others); }
+        unitTokens.Clear();
+        layoutSteady = false;
+    }
+
     private bool UnitVisible(W.Point p) => p.X >= -40 - LabelPad && p.Y >= -40 - LabelPad
         && p.X <= ActualWidth + 40 + LabelPad && p.Y <= ActualHeight + 40 + LabelPad;
 
@@ -67,8 +88,8 @@ internal sealed partial class MapSurface
         }
         else
         {
-            foreach (var token in unitTokens) { token.Others.Clear(); spareStacks.Add(token.Others); }
-            unitTokens.Clear(); layoutVisible.Clear(); layoutInputs.Clear(); layoutGroups.Clear(); layoutSources.Clear();
+            ClearUnitTokens();
+            layoutVisible.Clear(); layoutInputs.Clear(); layoutGroups.Clear(); layoutSources.Clear();
             tokenPoints.Clear(radius * 1.2);
             for (int i = 0; i < order.Length; i++)
             {

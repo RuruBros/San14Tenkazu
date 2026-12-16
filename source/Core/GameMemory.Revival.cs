@@ -17,18 +17,8 @@ internal static partial class GameMemory
     internal static PreparedRevival PrepareRevival(GameIdentity identity, GameLayout layout, GameSnapshot data,
         OfficerRevival.Request request)
     {
-        RequireRevivalGame(identity, layout);
-        IntPtr handle = OpenRead(identity.ProcessId);
-        try { return PrepareRevival(new ProcessMemory(handle), identity, layout, data, request); }
-        finally { CloseHandle(handle); }
-    }
-
-    private static void RequireRevivalGame(GameIdentity identity, GameLayout layout)
-    {
-        if (!GameCommandProfile.Supports(identity, OfficerListAddRva)) throw new InvalidOperationException(L.Calls.WhyUnverified);
-        if (!IsSameGame(identity) || !layout.SameStorage(ReadCurrentLayout(identity)))
-            throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
-        if (ReadPace(identity, layout) != GamePace.Paused) throw new InvalidOperationException(L.Transfers.PauseRequired);
+        return ReadOfficerCommand(identity, layout, OfficerListAddRva,
+            memory => PrepareRevival(memory, identity, layout, data, request));
     }
 
     // The same preflight executes on read-only captured memory in the native replay checks.
@@ -52,7 +42,7 @@ internal static partial class GameMemory
             throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         Guard(CommandWorldSlot(identity), BitConverter.GetBytes(raw));
         Guard(raw + 0x871E8, BitConverter.GetBytes(layout.State));
-        // Guard the state header and clock; RequireRevivalGame independently checks pause before arming.
+        // Guard the state header and clock; RequireOfficerCommand independently checks pause before arming.
         byte[] clock = memory.Read(layout.State + 0x24, 0x18);
         if (data.Date is not { } date || BinaryPrimitives.ReadUInt16LittleEndian(clock.AsSpan(0x10)) != date.Year ||
             clock[0x12] != date.Month || clock[0x13] != date.Day)
@@ -159,7 +149,7 @@ internal static partial class GameMemory
         OfficerRevival.Request request)
     {
         PreparedRevival prepared = PrepareRevival(identity, layout, data, request);
-        RequireRevivalGame(identity, layout);
+        RequireOfficerCommand(identity, layout, OfficerListAddRva);
         IntPtr handle = OpenCommandWrite(identity, OfficerListAddRva);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try

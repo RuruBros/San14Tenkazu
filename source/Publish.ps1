@@ -94,6 +94,7 @@ try {
     Invoke-Check @('--military-points', (Join-Path $taskArtifacts 'publish-military-points')) 'publish-military-points.log'
     Invoke-Check @('--force-policies', (Join-Path $taskArtifacts 'publish-force-policies')) 'publish-force-policies.log'
     Invoke-Check @('--pending-inputs', (Join-Path $taskArtifacts 'publish-pending-inputs')) 'publish-pending-inputs.log'
+    Invoke-Check @('--edit-regressions', (Join-Path $taskArtifacts 'publish-edit-regressions')) 'publish-edit-regressions.log'
     Invoke-Check @('--table-drafts', (Join-Path $taskArtifacts 'publish-table-drafts')) 'publish-table-drafts.log'
     Invoke-Check @('--surrender', (Join-Path $taskArtifacts 'publish-surrender')) 'publish-surrender.log'
     Invoke-Check @('--operation-progress', (Join-Path $taskArtifacts 'publish-operation-progress')) 'publish-operation-progress.log'

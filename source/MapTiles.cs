@@ -349,6 +349,7 @@ internal sealed class MapTiles
 
     private static void QueueCompleted(WeakReference<MapTiles> owner, TileKey key, int drawnFor, int generation, Task<WMI.BitmapSource?> task)
     {
+        if (task.IsFaulted) _ = task.Exception; // Observe failures even after the map has been discarded.
         if (!owner.TryGetTarget(out var target) || target.canvas.Dispatcher.HasShutdownStarted) return;
         target.canvas.Dispatcher.BeginInvoke(new Action(() =>
         {
@@ -368,7 +369,8 @@ internal sealed class MapTiles
             tile.Version = drawnFor;
             tile.StandIn = tile.StandInFrom = null;
         }
-        else if (!task.IsCompletedSuccessfully) tile.Version = version; // do not retry a failing tile forever
+        else if (!task.IsCompletedSuccessfully && drawnFor == version)
+            tile.Version = drawnFor; // Suppress retries only for the content that failed.
         Refresh();
     }
 

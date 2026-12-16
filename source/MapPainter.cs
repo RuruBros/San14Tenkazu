@@ -39,43 +39,9 @@ internal static class MapPainter
         var water = new float[Cols, GridHeight]; var sea = new float[Cols, GridHeight];
         var elevation = new float[Cols, GridHeight]; var depth = new float[Cols, GridHeight];
 
-        float[] tileHeight = new float[terrain.Length];
-        for (int i = 0; i < terrain.Length; i++) tileHeight[i] = Height(terrain[i]);
-        // Neutral tiles (roads, towns) take the average height of their neighbours.
-        for (int pass = 0; pass < 2; pass++)
-            for (int i = 0; i < terrain.Length; i++)
-            {
-                if (Height(terrain[i]) >= -0.5f) continue;
-                float sum = 0; int n = 0;
-                foreach (int nb in MapTerrain.Neighbours(i))
-                    if (Height(terrain[nb]) >= -0.5f || pass > 0) { sum += Math.Max(0, tileHeight[nb]); n++; }
-                tileHeight[i] = n > 0 ? sum / n : 0.05f;
-            }
-
-        // Land colour for water tiles is borrowed from nearby land so blends stay earthy.
-        var tileColor = new Color[terrain.Length];
-        for (int i = 0; i < terrain.Length; i++) tileColor[i] = MapTerrain.IsWater(terrain[i]) ? Color.Empty : landColor(terrain[i]);
-        for (int pass = 0; pass < 3; pass++)
-            for (int i = 0; i < terrain.Length; i++)
-            {
-                if (!tileColor[i].IsEmpty) continue;
-                int rr = 0, gg = 0, bb = 0, n = 0;
-                foreach (int nb in MapTerrain.Neighbours(i))
-                    if (!tileColor[nb].IsEmpty) { rr += tileColor[nb].R; gg += tileColor[nb].G; bb += tileColor[nb].B; n++; }
-                if (n > 0) tileColor[i] = Color.FromArgb(rr / n, gg / n, bb / n);
-            }
-
-        // Sea depth: distance in tiles from the nearest land tile.
-        int[] distance = Enumerable.Repeat(int.MaxValue, terrain.Length).ToArray();
-        var queue = new Queue<int>();
-        for (int i = 0; i < terrain.Length; i++)
-            if (!MapTerrain.IsSea(terrain[i])) { distance[i] = 0; queue.Enqueue(i); }
-        while (queue.Count > 0)
-        {
-            int i = queue.Dequeue();
-            foreach (int nb in MapTerrain.Neighbours(i))
-                if (distance[nb] == int.MaxValue) { distance[nb] = distance[i] + 1; queue.Enqueue(nb); }
-        }
+        var tileHeight = TileHeights(terrain);
+        var tileColor = TileColors(terrain, landColor);
+        var distance = SeaDepth(terrain);
 
         for (int col = 0; col < Cols; col++)
             for (int y = 0; y < GridHeight; y++)
@@ -154,6 +120,56 @@ internal static class MapPainter
         }
         finally { bitmap.UnlockBits(locked); }
         return bitmap;
+    }
+
+    private static float[] TileHeights(byte[] terrain)
+    {
+        float[] tileHeight = new float[terrain.Length];
+        for (int i = 0; i < terrain.Length; i++) tileHeight[i] = Height(terrain[i]);
+        // Neutral tiles (roads, towns) take the average height of their neighbours.
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < terrain.Length; i++)
+            {
+                if (Height(terrain[i]) >= -0.5f) continue;
+                float sum = 0; int n = 0;
+                foreach (int nb in MapTerrain.Neighbours(i))
+                    if (Height(terrain[nb]) >= -0.5f || pass > 0) { sum += Math.Max(0, tileHeight[nb]); n++; }
+                tileHeight[i] = n > 0 ? sum / n : 0.05f;
+            }
+        return tileHeight;
+    }
+
+    private static Color[] TileColors(byte[] terrain, Func<int, Color> landColor)
+    {
+        // Land colour for water tiles is borrowed from nearby land so blends stay earthy.
+        var tileColor = new Color[terrain.Length];
+        for (int i = 0; i < terrain.Length; i++) tileColor[i] = MapTerrain.IsWater(terrain[i]) ? Color.Empty : landColor(terrain[i]);
+        for (int pass = 0; pass < 3; pass++)
+            for (int i = 0; i < terrain.Length; i++)
+            {
+                if (!tileColor[i].IsEmpty) continue;
+                int rr = 0, gg = 0, bb = 0, n = 0;
+                foreach (int nb in MapTerrain.Neighbours(i))
+                    if (!tileColor[nb].IsEmpty) { rr += tileColor[nb].R; gg += tileColor[nb].G; bb += tileColor[nb].B; n++; }
+                if (n > 0) tileColor[i] = Color.FromArgb(rr / n, gg / n, bb / n);
+            }
+        return tileColor;
+    }
+
+    private static int[] SeaDepth(byte[] terrain)
+    {
+        // Sea depth: distance in tiles from the nearest land tile.
+        int[] distance = Enumerable.Repeat(int.MaxValue, terrain.Length).ToArray();
+        var queue = new Queue<int>();
+        for (int i = 0; i < terrain.Length; i++)
+            if (!MapTerrain.IsSea(terrain[i])) { distance[i] = 0; queue.Enqueue(i); }
+        while (queue.Count > 0)
+        {
+            int i = queue.Dequeue();
+            foreach (int nb in MapTerrain.Neighbours(i))
+                if (distance[nb] == int.MaxValue) { distance[nb] = distance[i] + 1; queue.Enqueue(nb); }
+        }
+        return distance;
     }
 
     // Road network: centre-to-centre segments between road tiles and the settlements they reach.

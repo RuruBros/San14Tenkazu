@@ -120,8 +120,8 @@ internal static partial class GameMemory
         }
     }
 
-    private static IReadOnlyList<string> ApplyProfiledEdits(IntPtr handle, GameIdentity identity, GameDataProfile profile,
-        GameLayout layout, GameSnapshot data, IReadOnlyList<RecordEdit> edits, IRecordMemory? memory = null)
+    private static WriteResult ApplyProfiledEdits(IntPtr handle, GameIdentity identity, GameDataProfile profile,
+        GameLayout layout, GameSnapshot data, IReadOnlyList<RecordEdit> edits, IRecordMemory? memory = null, RuntimeRulePreferenceFile? preferences = null)
     {
         ProfiledEdits.RequireFields(profile, edits);
         ValidateForceAgreementCalls(handle, identity, edits);
@@ -152,7 +152,7 @@ internal static partial class GameMemory
         });
         foreach (var edit in edits) RequireEditPage(handle, edit.Address, edit.Expected.Length, 0x04);
         foreach (ulong holder in restartHolders) RequireEditPage(handle, holder, OfficerStride, 0x04);
-        return Apply(memory ?? new ProcessMemory(handle), identity.Classes, edits, () =>
+        return ApplyWithHistory(memory ?? new ProcessMemory(handle), identity, edits, layout, preferences, () =>
         {
             var after = RequirePlayingSession(identity);
             if (data.Session?.Entries[2].Address != after.Entries[2].Address)

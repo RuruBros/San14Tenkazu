@@ -16,21 +16,11 @@ internal static partial class GameMemory
     private static readonly byte[] OfficerCaptureStart = Convert.FromHexString(
         "44894C24205355564881ECA0000000418BD8488BEA488BF1E8F3E7040085C075");
 
-    private static void RequireCaptivityGame(GameIdentity identity, GameLayout layout)
-    {
-        if (!GameCommandProfile.Supports(identity, OfficerCaptureRva)) throw new InvalidOperationException(L.Calls.WhyUnverified);
-        if (!IsSameGame(identity) || !layout.SameStorage(ReadCurrentLayout(identity)))
-            throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
-        if (ReadPace(identity, layout) != GamePace.Paused) throw new InvalidOperationException(L.Transfers.PauseRequired);
-    }
-
     internal static PreparedCaptivity PrepareCaptivity(GameIdentity identity, GameLayout layout, GameSnapshot data,
         OfficerCaptivity.Request request)
     {
-        RequireCaptivityGame(identity, layout);
-        IntPtr handle = OpenRead(identity.ProcessId);
-        try { return PrepareCaptivity(new ProcessMemory(handle), identity, layout, data, request); }
-        finally { CloseHandle(handle); }
+        return ReadOfficerCommand(identity, layout, OfficerCaptureRva,
+            memory => PrepareCaptivity(memory, identity, layout, data, request));
     }
 
     // Shared with read-only native replay: every guard runs before the capture call on the same game frame.
@@ -136,7 +126,7 @@ internal static partial class GameMemory
 
     internal static IReadOnlyList<string> ApplyCaptivity(GameIdentity identity, GameLayout layout, PreparedCaptivity prepared)
     {
-        RequireCaptivityGame(identity, layout);
+        RequireOfficerCommand(identity, layout, OfficerCaptureRva);
         IntPtr handle = OpenCommandWrite(identity, OfficerCaptureRva);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try

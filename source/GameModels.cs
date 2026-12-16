@@ -420,7 +420,7 @@ internal static class GameModels
 
         // Existing selection from the first 0x10009 record, or all submeshes when no list exists.
         // Exporting this list does not establish the running game's Pass/LOD selection.
-        internal static List<Triangle> Triangles(byte[] b, Func<Material, Texture?> diffuse,SeasonGeometryAudit? audit=null)
+        internal static List<Triangle> Triangles(byte[] b, Func<Material, Texture?> diffuse, SeasonGeometryAudit? audit = null)
         {
             int first = I32(b, 12), chunks = I32(b, 20), at = first, geometry = -1, version = 0;
             for (int i = 0; i < chunks && at + 12 <= b.Length; i++)
@@ -437,110 +437,120 @@ internal static class GameModels
                 at += size;
             }
             if (geometry < 0) return [];
-            if(audit is not null)audit.Version=version;
+            if (audit is not null) audit.Version = version;
+            var reader = new GeometryReader(b);
+            reader.ReadSections(geometry, version, audit);
+            return reader.BuildTriangles(diffuse);
+        }
 
-            var materials = new List<Material>();
-            var buffers = new List<VertexBuffer>();
-            var layouts = new List<Layout>();
-            var indices = new List<IndexBuffer>();
-            var submeshes = new List<Submesh>();
-            var lod = new List<int>();
-            int sections = I32(b, geometry + 44), p = geometry + 48;
-            for (int s = 0; s < sections; s++)
+        private sealed class GeometryReader(byte[] b)
+        {
+            private readonly List<Material> materials = [];
+            private readonly List<VertexBuffer> buffers = [];
+            private readonly List<Layout> layouts = [];
+            private readonly List<IndexBuffer> indices = [];
+            private readonly List<Submesh> submeshes = [];
+            private readonly List<int> lod = [];
+
+            internal void ReadSections(int geometry, int version, SeasonGeometryAudit? audit)
             {
-                int type = I32(b, p), size = I32(b, p + 4), q = p + 8, n = I32(b, q);
-                q += 4;
-                switch (type)
+                int sections = I32(b, geometry + 44), p = geometry + 48;
+                for (int s = 0; s < sections; s++)
                 {
-                    case 0x10002:
-                        for (int i = 0; i < n; i++)
-                        {
-                            int textures = I32(b, q + 4);
-                            q += 16;
-                            int slot = -1;
-                            var bindings=new List<SeasonTextureBinding>();
-                            for (int j = 0; j < textures; j++, q += 12)
+                    int type = I32(b, p), size = I32(b, p + 4), q = p + 8, n = I32(b, q);
+                    q += 4;
+                    switch (type)
+                    {
+                        case 0x10002:
+                            for (int i = 0; i < n; i++)
                             {
-                                if (U16(b, q + 4) == 1 && slot < 0) slot = U16(b, q);   // type 1: diffuse
-                                if(audit is not null)bindings.Add(new(U16(b,q),U16(b,q+4),
-                                    Enumerable.Range(0,6).Select(k=>(ushort)U16(b,q+k*2)).ToArray()));
+                                int textures = I32(b, q + 4);
+                                q += 16;
+                                int slot = -1;
+                                var bindings=new List<SeasonTextureBinding>();
+                                for (int j = 0; j < textures; j++, q += 12)
+                                {
+                                    if (U16(b, q + 4) == 1 && slot < 0) slot = U16(b, q);   // type 1: diffuse
+                                    if(audit is not null)bindings.Add(new(U16(b,q),U16(b,q+4),
+                                        Enumerable.Range(0,6).Select(k=>(ushort)U16(b,q+k*2)).ToArray()));
+                                }
+                                materials.Add(new Material(slot));
+                                audit?.Materials.Add(new(i,slot,bindings.ToArray()));
                             }
-                            materials.Add(new Material(slot));
-                            audit?.Materials.Add(new(i,slot,bindings.ToArray()));
-                        }
-                        break;
-                    case 0x10004:
-                        for (int i = 0; i < n; i++)
-                        {
-                            int stride = I32(b, q + 4), count = I32(b, q + 8);
-                            q += version > 0x30 ? 16 : 12;
-                            buffers.Add(new VertexBuffer(stride, count, q));
-                            q += stride * count;
-                        }
-                        break;
-                    case 0x10005:
-                        for (int i = 0; i < n; i++)
-                        {
-                            int count = I32(b, q);
+                            break;
+                        case 0x10004:
+                            for (int i = 0; i < n; i++)
+                            {
+                                int stride = I32(b, q + 4), count = I32(b, q + 8);
+                                q += version > 0x30 ? 16 : 12;
+                                buffers.Add(new VertexBuffer(stride, count, q));
+                                q += stride * count;
+                            }
+                            break;
+                        case 0x10005:
+                            for (int i = 0; i < n; i++)
+                            {
+                                int count = I32(b, q);
+                                q += 4;
+                                var list = new int[count];
+                                for (int j = 0; j < count; j++, q += 4) list[j] = I32(b, q);
+                                int attributes = I32(b, q);
+                                q += 4;
+                                var attrs = new Attribute[attributes];
+                                for (int j = 0; j < attributes; j++, q += 8) attrs[j] = new Attribute(U16(b, q), U16(b, q + 2), b[q + 4], b[q + 6], b[q + 7]);
+                                layouts.Add(new Layout(list, attrs));
+                            }
+                            break;
+                        case 0x10007:
+                            for (int i = 0; i < n; i++)
+                            {
+                                int count = I32(b, q), kind = I32(b, q + 4);
+                                q += version > 0x30 ? 12 : 8;
+                                indices.Add(new IndexBuffer(count, kind, q));
+                                q = (q + count * (kind / 8) + 3) & ~3;
+                            }
+                            break;
+                        case 0x10008:
+                            for (int i = 0; i < n; i++, q += 56)
+                            {
+                                submeshes.Add(new Submesh(I32(b, q + 4), I32(b, q + 24), I32(b, q + 28), I32(b, q + 36), I32(b, q + 48), I32(b, q + 52)));
+                                audit?.Submeshes.Add(new(i,I32(b,q+4),I32(b,q+24),I32(b,q+28),I32(b,q+36),I32(b,q+48),I32(b,q+52),
+                                    Enumerable.Range(0,14).Select(k=>I32(b,q+k*4)).ToArray()));
+                            }
+                            break;
+                        case 0x10009 when n > 0:
                             q += 4;
-                            var list = new int[count];
-                            for (int j = 0; j < count; j++, q += 4) list[j] = I32(b, q);
-                            int attributes = I32(b, q);
-                            q += 4;
-                            var attrs = new Attribute[attributes];
-                            for (int j = 0; j < attributes; j++, q += 8) attrs[j] = new Attribute(U16(b, q), U16(b, q + 2), b[q + 4], b[q + 6], b[q + 7]);
-                            layouts.Add(new Layout(list, attrs));
-                        }
-                        break;
-                    case 0x10007:
-                        for (int i = 0; i < n; i++)
-                        {
-                            int count = I32(b, q), kind = I32(b, q + 4);
-                            q += version > 0x30 ? 12 : 8;
-                            indices.Add(new IndexBuffer(count, kind, q));
-                            q = (q + count * (kind / 8) + 3) & ~3;
-                        }
-                        break;
-                    case 0x10008:
-                        for (int i = 0; i < n; i++, q += 56)
-                        {
-                            submeshes.Add(new Submesh(I32(b, q + 4), I32(b, q + 24), I32(b, q + 28), I32(b, q + 36), I32(b, q + 48), I32(b, q + 52)));
-                            audit?.Submeshes.Add(new(i,I32(b,q+4),I32(b,q+24),I32(b,q+28),I32(b,q+36),I32(b,q+48),I32(b,q+52),
-                                Enumerable.Range(0,14).Select(k=>I32(b,q+k*4)).ToArray()));
-                        }
-                        break;
-                    case 0x10009 when n > 0:
-                        q += 4;
-                        if (version > 0x30) q += 8;
-                        int c1 = I32(b, q), c2 = I32(b, q + 4);
-                        q += 8;
-                        if (version > 0x30) q += 16;
-                        for (int k = 0; k < c1 + c2; k++)
-                        {
-                            string rawName=audit is null?"":Encoding.ASCII.GetString(b,q,16).TrimEnd('\0');
-                            uint[] rawHeader=audit is null?[]:Enumerable.Range(0,6).Select(i=>(uint)I32(b,q+i*4)).ToArray();
-                            q += 16 + 4 + 4;
-                            int count = I32(b, q);
-                            q += 4;
-                            var group=audit is null?[]:new int[count];
-                            for (int j = 0; j < count; j++, q += 4){int value=I32(b,q);if(audit is not null)group[j]=value;lod.Add(value);}
-                            audit?.Groups.Add(new(k,rawName,rawHeader,group));
-                        }
-                        break;
+                            if (version > 0x30) q += 8;
+                            int c1 = I32(b, q), c2 = I32(b, q + 4);
+                            q += 8;
+                            if (version > 0x30) q += 16;
+                            for (int k = 0; k < c1 + c2; k++)
+                            {
+                                string rawName=audit is null?"":Encoding.ASCII.GetString(b,q,16).TrimEnd('\0');
+                                uint[] rawHeader=audit is null?[]:Enumerable.Range(0,6).Select(i=>(uint)I32(b,q+i*4)).ToArray();
+                                q += 16 + 4 + 4;
+                                int count = I32(b, q);
+                                q += 4;
+                                var group=audit is null?[]:new int[count];
+                                for (int j = 0; j < count; j++, q += 4){int value=I32(b,q);if(audit is not null)group[j]=value;lod.Add(value);}
+                                audit?.Groups.Add(new(k,rawName,rawHeader,group));
+                            }
+                            break;
+                    }
+                    p += size;
                 }
-                p += size;
             }
 
-            (Attribute Attr, int Buffer)? Find(int layoutIndex, int semantic, int layer = 0)
+            private (Attribute Attr, int Buffer)? Find(int layoutIndex, int semantic, int layer = 0)
             {
-                if (layoutIndex<0 || layoutIndex>=layouts.Count) return null;
-                Layout layout=layouts[layoutIndex];
+                if (layoutIndex < 0 || layoutIndex >= layouts.Count) return null;
+                Layout layout = layouts[layoutIndex];
                 foreach (Attribute attribute in layout.Attributes)
-                    if (attribute.Semantic==semantic && attribute.Layer==layer && attribute.Buffer<layout.Buffers.Length)
-                        return (attribute,layout.Buffers[attribute.Buffer]);
+                    if (attribute.Semantic == semantic && attribute.Layer == layer && attribute.Buffer < layout.Buffers.Length)
+                        return (attribute, layout.Buffers[attribute.Buffer]);
                 return null;
             }
-            Vector3 Read3(int buffer, Attribute attribute, int vertex)
+            private Vector3 Read3(int buffer, Attribute attribute, int vertex)
             {
                 VertexBuffer vb = buffers[buffer];
                 int o = vb.DataOffset + vertex * vb.Stride + attribute.Offset;
@@ -551,7 +561,7 @@ internal static class GameModels
                     _ => new Vector3(0, 1, 0)
                 };
             }
-            Vector2 Read2(int buffer, Attribute attribute, int vertex)
+            private Vector2 Read2(int buffer, Attribute attribute, int vertex)
             {
                 VertexBuffer vb = buffers[buffer];
                 int o = vb.DataOffset + vertex * vb.Stride + attribute.Offset;
@@ -563,36 +573,39 @@ internal static class GameModels
                 };
             }
 
-            var triangles = new List<Triangle>();
-            IEnumerable<int> used = lod.Count > 0 ? lod.Distinct() : Enumerable.Range(0, submeshes.Count);
-            foreach (int index in used)
+            internal List<Triangle> BuildTriangles(Func<Material, Texture?> diffuse)
             {
-                if (index < 0 || index >= submeshes.Count) continue;
-                Submesh sm = submeshes[index];
-                if (sm.Primitive != 3 || sm.IndexBuffer >= indices.Count || sm.VertexLayout >= layouts.Count) continue;
-                var position = Find(sm.VertexLayout, 0);
-                if (position is null) continue;
-                var normal = Find(sm.VertexLayout, 3);
-                var uv = Find(sm.VertexLayout, 5);
-                Texture? texture = sm.Material >= 0 && sm.Material < materials.Count ? diffuse(materials[sm.Material]) : null;
-                IndexBuffer ib = indices[sm.IndexBuffer];
-                int Vertex(int i) => ib.Type switch
+                var triangles = new List<Triangle>();
+                IEnumerable<int> used = lod.Count > 0 ? lod.Distinct() : Enumerable.Range(0, submeshes.Count);
+                foreach (int index in used)
                 {
-                    8 => b[ib.DataOffset + i],
-                    16 => U16(b, ib.DataOffset + i * 2),
-                    _ => I32(b, ib.DataOffset + i * 4)
-                };
-                for (int i = 0; i + 2 < sm.IndexCount; i += 3)
-                {
-                    int va = Vertex(sm.IndexOffset + i), vb = Vertex(sm.IndexOffset + i + 1), vc = Vertex(sm.IndexOffset + i + 2);
-                    Vector3 N(int v) => normal is { } nn ? Vector3.Normalize(Read3(nn.Buffer, nn.Attr, v) + new Vector3(1e-6f)) : Vector3.UnitY;
-                    Vector2 T(int v) => uv is { } tt ? Read2(tt.Buffer, tt.Attr, v) : Vector2.Zero;
-                    triangles.Add(new Triangle(Read3(position.Value.Buffer, position.Value.Attr, va), Read3(position.Value.Buffer, position.Value.Attr, vb),
-                        Read3(position.Value.Buffer, position.Value.Attr, vc), N(va), N(vb), N(vc), T(va), T(vb), T(vc), texture,
-                        sm.Material,index,sm.Material>=0 && sm.Material<materials.Count?materials[sm.Material].DiffuseSlot:-1));
+                    if (index < 0 || index >= submeshes.Count) continue;
+                    Submesh sm = submeshes[index];
+                    if (sm.Primitive != 3 || sm.IndexBuffer >= indices.Count || sm.VertexLayout >= layouts.Count) continue;
+                    var position = Find(sm.VertexLayout, 0);
+                    if (position is null) continue;
+                    var normal = Find(sm.VertexLayout, 3);
+                    var uv = Find(sm.VertexLayout, 5);
+                    Texture? texture = sm.Material >= 0 && sm.Material < materials.Count ? diffuse(materials[sm.Material]) : null;
+                    IndexBuffer ib = indices[sm.IndexBuffer];
+                    int Vertex(int i) => ib.Type switch
+                    {
+                        8 => b[ib.DataOffset + i],
+                        16 => U16(b, ib.DataOffset + i * 2),
+                        _ => I32(b, ib.DataOffset + i * 4)
+                    };
+                    for (int i = 0; i + 2 < sm.IndexCount; i += 3)
+                    {
+                        int va = Vertex(sm.IndexOffset + i), vb = Vertex(sm.IndexOffset + i + 1), vc = Vertex(sm.IndexOffset + i + 2);
+                        Vector3 N(int v) => normal is { } nn ? Vector3.Normalize(Read3(nn.Buffer, nn.Attr, v) + new Vector3(1e-6f)) : Vector3.UnitY;
+                        Vector2 T(int v) => uv is { } tt ? Read2(tt.Buffer, tt.Attr, v) : Vector2.Zero;
+                        triangles.Add(new Triangle(Read3(position.Value.Buffer, position.Value.Attr, va), Read3(position.Value.Buffer, position.Value.Attr, vb),
+                            Read3(position.Value.Buffer, position.Value.Attr, vc), N(va), N(vb), N(vc), T(va), T(vb), T(vc), texture,
+                            sm.Material,index,sm.Material>=0 && sm.Material<materials.Count?materials[sm.Material].DiffuseSlot:-1));
+                    }
                 }
+                return triangles;
             }
-            return triangles;
         }
     }
 }

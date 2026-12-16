@@ -25,6 +25,7 @@ internal sealed partial class EditorWindow
     {
         lists.TableDrafts.Clear();
         aiView?.DiscardDrafts();
+        if (game is null) ReleaseAiView();
         disconnectedEditors.Clear();
         ReopenEditor();
     }
@@ -32,17 +33,7 @@ internal sealed partial class EditorWindow
     // Writes the edits, reads the game back and reports what the game kept; true when the write went through.
     private async Task<bool> WriteAsync(List<RecordEdit> edits, bool undoable = true, bool restoreGivenBaseValues = false)
     {
-        if (FieldWriteBlock(edits.SelectMany(e => e.Changes).Select(c => c.Field)) is { } blocked)
-        {
-            ReportError(new InvalidOperationException(blocked));
-            return false;
-        }
-        // The write must leave the records tied as the game keeps them (a 태수 in his city, spouses both ways, ...).
-        if (snapshot is { } now && GameChecks.Broken(now, edits, catalog) is { Count: > 0 } broken)
-        {
-            ReportError(new InvalidOperationException(L.Apply.BreaksTies(string.Join("\n", broken))));
-            return false;
-        }
+        if (!ValidateWrite(edits)) return false;
         GameIdentity identity = game!.Value;
         GameLayout found = layout!;
         SetBusy(true, scanning: false);
@@ -52,21 +43,7 @@ internal sealed partial class EditorWindow
 #endif
         try
         {
-            // Linked values wait for [정지]; plain ones go in while the game runs (GameChecks.PaceBlock). Telling the
-            // pace watches the clock for up to 0.8 s (all of it while paused), so only a linked value waits for it.
-            bool linked = edits.Any(e => e.Changes.Any(c => LinkedFields.Contains(c.Field)));
-            GamePace pace = linked ? await Task.Run(() => GameMemory.ReadPace(identity, found)) : GamePace.Unknown;
-            if (GameChecks.PaceBlock(pace, edits.SelectMany(e => e.Changes)) is { } running)
-            {
-                ReportError(new InvalidOperationException(running));
-                return false;
-            }
-            status.Text = L.Apply.Writing;
-            SetOperationProgress(L.Apply.Writing);
-            if (!linked && snapshot?.Pace == GamePace.Running) AddLog(L.Apply.WritingWhileRunning);
-            foreach (RecordEdit edit in edits)
-                AddLog(L.Apply.Request(edit.Label, string.Join(", ", edit.Changes.Select(c => $"{c.Field.Label} {c.Field.Read(edit.Expected):N0} → {c.Value:N0}"))));
-            WarnAboveCaps(edits);
+            if (!await CheckWritePaceAsync(identity, found, edits)) return false;
             var agreementPairs = GameMemory.AgreementPairs(found.Forces, edits);
 #if LOCAL_DEVELOPER
             var itemEdits = edits.Where(edit => edit.Kind == RecordKind.Item).ToArray();
@@ -79,43 +56,18 @@ internal sealed partial class EditorWindow
                     new { change.Field.Offset, change.Field.Label, change.Value }) }).ToArray(), single, restoreGivenBaseValues);
 #endif
 
-            IReadOnlyList<string> overwritten = await Task.Run(() => GameMemory.Apply(identity, edits, runtimeRuleFile.ReceiptPath(identity), found));
-            foreach (string item in overwritten) AddLog("  " + L.Apply.WroteOverGame(item));
-            if (undoable) RememberUndo(edits);
-            SetOperationProgress(L.OperationProgress.Synchronizing);
-            foreach (string line in await Task.Run(() => GameMemory.SyncForceAgreements(identity, found, edits))) AddLog("  " + line);
-            // A 명품 counts for the game's rules only on its list of held ones, which the game itself puts right.
-            var itemWarnings = await Task.Run(() => GameMemory.SyncOwnedItems(identity, edits));
-            foreach (string line in itemWarnings) AddLog("  " + line);
+            var result = await Task.Run(() => GameMemory.Apply(identity, edits, runtimeRuleFile, found));
+            foreach (string item in result.Overwritten) AddLog("  " + L.Apply.WroteOverGame(item));
+            if (undoable) RememberUndo(result.Written);
+            var itemWarnings = await SynchronizeWriteAsync(identity, found, edits);
 #if LOCAL_DEVELOPER
             if (trial is not null && itemWarnings.Count > 0) throw new InvalidOperationException(string.Join("\n", itemWarnings));
 #endif
-            SetOperationProgress(L.OperationProgress.Reading);
-            await Task.Delay(300);
-            GameSnapshot data = await Task.Run(() => GameMemory.ReadSnapshot(identity, found));
-            snapshot = data;
-            map.SetSnapshot(data);
-
-            // The game keeps running, so report any value it changed again right after the write.
-            var drift = new List<string>();
-            foreach (RecordEdit edit in edits)
-            {
-                byte[]? fresh = data.DataAt(edit.Kind, edit.Address);
-                foreach (FieldChange change in edit.Changes)
-                    if (fresh is not null && change.Field.Read(fresh) is var actual && actual != change.Value)
-                        drift.Add($"{edit.Label} {change.Field.Label} {change.Value:N0} → {actual:N0}");
-            }
-
-            int total = edits.Sum(e => e.Changes.Count);
-            status.Text = drift.Count == 0
-                ? L.Apply.Written(total)
-                : L.Apply.WrittenButChanged;
-            AddLog(status.Text);
-            foreach (string item in drift) AddLog("  " + L.Apply.GameChangedBack(item));
+            bool drifted = await ReadBackWriteAsync(identity, found, edits);
 #if LOCAL_DEVELOPER
             if (trial is not null)
             {
-                if (drift.Count > 0) throw new InvalidOperationException(L.Apply.WrittenButChanged);
+                if (drifted) throw new InvalidOperationException(L.Apply.WrittenButChanged);
                 await FinishNativeCommandTrialAsync(trial, identity, found);
             }
 #endif
@@ -150,6 +102,79 @@ internal sealed partial class EditorWindow
         finally { SetBusy(false, scanning: false); }
     }
 
+    private bool ValidateWrite(List<RecordEdit> edits)
+    {
+        if (FieldWriteBlock(edits.SelectMany(e => e.Changes).Select(c => c.Field)) is { } blocked)
+        {
+            ReportError(new InvalidOperationException(blocked));
+            return false;
+        }
+        // The write must leave the records tied as the game keeps them (a 태수 in his city, spouses both ways, ...).
+        if (snapshot is { } now && GameChecks.Broken(now, edits, catalog) is { Count: > 0 } broken)
+        {
+            ReportError(new InvalidOperationException(L.Apply.BreaksTies(string.Join("\n", broken))));
+            return false;
+        }
+        return true;
+    }
+
+    private async Task<bool> CheckWritePaceAsync(GameIdentity identity, GameLayout found, List<RecordEdit> edits)
+    {
+        // Linked values wait for [정지]; plain ones go in while the game runs (GameChecks.PaceBlock). Telling the
+        // pace watches the clock for up to 0.8 s (all of it while paused), so only a linked value waits for it.
+        bool linked = edits.Any(e => e.Changes.Any(c => LinkedFields.Contains(c.Field)));
+        GamePace pace = linked ? await Task.Run(() => GameMemory.ReadPace(identity, found)) : GamePace.Unknown;
+        if (GameChecks.PaceBlock(pace, edits.SelectMany(e => e.Changes)) is { } running)
+        {
+            ReportError(new InvalidOperationException(running));
+            return false;
+        }
+        status.Text = L.Apply.Writing;
+        SetOperationProgress(L.Apply.Writing);
+        if (!linked && snapshot?.Pace == GamePace.Running) AddLog(L.Apply.WritingWhileRunning);
+        foreach (RecordEdit edit in edits)
+            AddLog(L.Apply.Request(edit.Label, string.Join(", ", edit.Changes.Select(c => $"{c.Field.Label} {c.Field.Read(edit.Expected):N0} → {c.Value:N0}"))));
+        WarnAboveCaps(edits);
+        return true;
+    }
+
+    private async Task<IReadOnlyList<string>> SynchronizeWriteAsync(GameIdentity identity, GameLayout found, List<RecordEdit> edits)
+    {
+        SetOperationProgress(L.OperationProgress.Synchronizing);
+        foreach (string line in await Task.Run(() => GameMemory.SyncForceAgreements(identity, found, edits))) AddLog("  " + line);
+        // A 명품 counts for the game's rules only on its list of held ones, which the game itself puts right.
+        var itemWarnings = await Task.Run(() => GameMemory.SyncOwnedItems(identity, edits));
+        foreach (string line in itemWarnings) AddLog("  " + line);
+        return itemWarnings;
+    }
+
+    private async Task<bool> ReadBackWriteAsync(GameIdentity identity, GameLayout found, List<RecordEdit> edits)
+    {
+        SetOperationProgress(L.OperationProgress.Reading);
+        await Task.Delay(300);
+        GameSnapshot data = await Task.Run(() => GameMemory.ReadSnapshot(identity, found));
+        snapshot = data;
+        map.SetSnapshot(data);
+
+        // The game keeps running, so report any value it changed again right after the write.
+        var drift = new List<string>();
+        foreach (RecordEdit edit in edits)
+        {
+            byte[]? fresh = data.DataAt(edit.Kind, edit.Address);
+            foreach (FieldChange change in edit.Changes)
+                if (fresh is not null && change.Field.Read(fresh) is var actual && actual != change.Value)
+                    drift.Add($"{edit.Label} {change.Field.Label} {change.Value:N0} → {actual:N0}");
+        }
+
+        int total = edits.Sum(e => e.Changes.Count);
+        status.Text = drift.Count == 0
+            ? L.Apply.Written(total)
+            : L.Apply.WrittenButChanged;
+        AddLog(status.Text);
+        foreach (string item in drift) AddLog("  " + L.Apply.GameChangedBack(item));
+        return drift.Count > 0;
+    }
+
     private void WarnAboveCaps(List<RecordEdit> edits)
     {
         foreach (RecordEdit edit in edits.Where(e => e.Kind == RecordKind.City))
@@ -168,7 +193,7 @@ internal sealed partial class EditorWindow
     // ---- 되돌리기 ----------------------------------------------------------------------------------------
 
     // The values a write replaced (Undo.Of), newest last.
-    private void RememberUndo(List<RecordEdit> edits)
+    private void RememberUndo(IReadOnlyList<RecordEdit> edits)
     {
         List<RecordEdit> undo = Undo.Of(edits);
         if (undo.Count == 0) return;

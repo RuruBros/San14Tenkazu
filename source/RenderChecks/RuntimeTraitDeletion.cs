@@ -21,7 +21,6 @@ internal static partial class RenderChecks
         var file = new RuntimeRulePreferenceFile(Path.Combine(storage, "runtime-rules"));
         file.Save(new(1, identity.ExeHash, settings, true));
         string receipt = file.ReceiptPath(identity);
-        SaveRestoreEdits History() => new(SaveRestoreEdits.PathFor(receipt), identity, layout);
         byte[] stream = new byte[GameSaveFile.RecordSize];
         foreach (var (at, offset, length) in GameSaveFile.Segments) officer.Data.AsSpan(offset, length).CopyTo(stream.AsSpan(at));
         var saved = new SaveOfficer(1, 2, officer.Data.AsSpan(SaveRestore.AbilityOffset, 5).ToArray(), new int[5], [1,2,3,4,5,6,0,0,0], stream);
@@ -55,8 +54,7 @@ internal static partial class RenderChecks
         void Poll(bool retry = false) => awaitTask((Task)typeof(EditorWindow).GetMethod("ReapplyRuntimeRulesAsync", Hidden)!.Invoke(editor, [retry])!);
         void Apply(IReadOnlyList<RecordEdit> edits)
         {
-            var history = History();
-            GameMemory.Apply(memory, TestGame.Classes, edits, () => history.Record(memory, edits));
+            GameMemory.ApplyWithHistory(memory, identity, edits, layout, file, () => { });
         }
         bool Empty() => OfficerFields.Personalities.All(f => f.Read(memory[officer.Address]!) == 0);
         try

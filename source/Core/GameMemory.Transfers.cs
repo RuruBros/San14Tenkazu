@@ -45,90 +45,128 @@ internal static partial class GameMemory
         GameSnapshot data, OfficerRecord officer, Transfer kind, int home, EditPlan plan)
     {
         if (plan.Refused || !Transfers.RequiresNative(data, officer, kind)) throw new ArgumentException("Native transfer required.");
-        var guards = new List<TransferGuard>();
-        var checks = new List<TransferStep>();
-        var changes = new List<TransferStep>();
-        var evidence = new List<string>();
-        ulong Q(ulong address) => BinaryPrimitives.ReadUInt64LittleEndian(memory.Read(address, 8));
-        void Guard(ulong address, byte[] expected)
+        return new TransferPreparation(memory, identity, layout, data, officer, kind, home, plan).Build();
+    }
+
+    // One read-only preparation owns the ordered checks, changes and evidence for the same frame.
+    private sealed class TransferPreparation(IRecordMemory memory, GameIdentity identity, GameLayout layout,
+        GameSnapshot data, OfficerRecord officer, Transfer kind, int home, EditPlan plan)
+    {
+        private readonly List<TransferGuard> guards = [];
+        private readonly List<TransferStep> checks = [], changes = [];
+        private readonly List<string> evidence = [];
+
+        internal PreparedTransfer Build()
+        {
+            GuardEdits();
+            ulong raw = GuardWorld();
+            World world = TransferRouting.Read(memory, raw);
+            var (destination, corps, force) = GuardDestination(raw, world);
+            var units = CheckRoutes(world, force);
+            // Clear old posts before native succession; do not erase a governor the game subsequently appoints.
+            foreach (RecordEdit edit in plan.Edits.Where(e => e.Kind != RecordKind.Officer))
+                foreach (FieldChange change in edit.Changes) Store(edit.Address + (ulong)change.Field.Offset, change.Field.Encode(change.Value));
+            if (officer.Status == 2) PrepareSuccession(raw, world);
+            MoveOfficer(world, destination, corps);
+            if (officer.Status == 1) ReassignPosts(world, force);
+            foreach (var unit in units) ReturnUnit(raw, world, destination, unit);
+            return new(officer, home, force, plan, units, guards, checks, changes, evidence);
+        }
+
+        private ulong Q(ulong address) => BinaryPrimitives.ReadUInt64LittleEndian(memory.Read(address, 8));
+        private void Guard(ulong address, byte[] expected)
         {
             if (!memory.Read(address, expected.Length).AsSpan().SequenceEqual(expected))
                 throw new InvalidOperationException(L.Transfers.StateChanged);
             guards.Add(new(address, expected));
         }
-        void RecordGuard(ulong address, byte[] bytes, int offset, int size) => Guard(address + (ulong)offset, bytes.AsSpan(offset, size).ToArray());
-        void Store(ulong address, byte[] value) => changes.Add(new TransferStore(address, value));
-        void Call(ulong rva, ulong rcx, ulong rdx, params ulong[] more) =>
+        private void RecordGuard(ulong address, byte[] bytes, int offset, int size) => Guard(address + (ulong)offset, bytes.AsSpan(offset, size).ToArray());
+        private void Store(ulong address, byte[] value) => changes.Add(new TransferStore(address, value));
+        private void Call(ulong rva, ulong rcx, ulong rdx, params ulong[] more) =>
             changes.Add(new TransferCall(new(CommandAt(identity, rva), rcx, rdx, more)));
-        foreach (RecordEdit edit in plan.Edits)
+
+        private void GuardEdits()
         {
-            ValidateSameRecord(identity.Classes, edit, memory.Read(edit.Address, edit.Expected.Length));
-            RecordGuard(edit.Address, edit.Expected, 0, 8);
-            (int start, int length) = IdentityOf(edit.Kind);
-            RecordGuard(edit.Address, edit.Expected, start, length);
-            foreach (FieldDef field in LinkedFields.Of(edit.Kind).Concat(edit.Changes.Select(c => c.Field)).Distinct())
-                RecordGuard(edit.Address, edit.Expected, field.Offset, field.Size);
-        }
-        ulong raw = Q(CommandWorldSlot(identity));
-        if (raw == 0 || raw + (ulong)Tables.Tiles != layout.Tables.Tile || Q(raw + 0x871E8) != layout.State)
-            throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
-        Guard(CommandWorldSlot(identity), BitConverter.GetBytes(raw));
-        Guard(raw + 0x871E8, BitConverter.GetBytes(layout.State));
-        Guard(layout.State + 0x24, memory.Read(layout.State + 0x24, 0x18));
-        World world = TransferRouting.Read(memory, raw);
-        Rec destination = Map.Base(world, home) ?? throw new InvalidOperationException(L.Transfers.DestinationMissing);
-        int corps = destination.U16(0x30), force = Map.BaseForce(world, destination);
-        if (!Objects.Valid(world, destination) || corps is < 1 or > 51 || force is < 1 or > MaxPlayerForce)
-            throw new InvalidOperationException(L.Transfers.DestinationInvalid);
-        int plannedCorps = (int)plan.Edits.First(e => e.Kind == RecordKind.Officer).Changes
-            .Where(c => c.Field == OfficerFields.CorpsField).Select(c => c.Value).DefaultIfEmpty(officer.Corps).First();
-        bool ruler = officer.Status == 1;
-        if ((!ruler && corps != plannedCorps) || data.ForceOfCorps(corps) != force ||
-            ruler && (kind != Transfer.Move || force != data.ForceOfCorps(officer.Corps) ||
-                !data.IsCity(home)))
-            throw new InvalidOperationException(L.Transfers.DestinationChanged);
-        RecordGuard(destination.NativeAddress, destination.Bytes, 0, 8);
-        RecordGuard(destination.NativeAddress, destination.Bytes, 0x2E, 4);
-        RecordGuard(destination.NativeAddress, destination.Bytes, 0x4E, 2);
-        RecordGuard(destination.NativeAddress, destination.Bytes, 0x69, 1);
-        Rec targetCorps = world.Table(Tables.Corps)[corps];
-        Guard(raw + (ulong)Tables.Corps + (ulong)corps * 8, BitConverter.GetBytes(targetCorps.NativeAddress));
-        RecordGuard(targetCorps.NativeAddress, targetCorps.Bytes, 0, 0x18);
-        if (ruler)
-        {
-            Rec own = world.Table(Tables.Corps)[officer.Corps];
-            Rec lord = world.Table(Tables.Forces)[force];
-            if (own.U16(0x12) != officer.Id || lord.U16(0x10) != officer.Id || own.U8(0x10) != force)
-                throw new InvalidOperationException(L.Transfers.StateChanged);
-            Guard(raw + 0x158 + (ulong)officer.Id * 8, BitConverter.GetBytes(officer.Address));
-            Guard(raw + (ulong)Tables.Officers + (ulong)officer.Slot * 8, BitConverter.GetBytes(officer.Address));
-            Guard(raw + (ulong)Tables.Cities + (ulong)home * 8, BitConverter.GetBytes(destination.NativeAddress));
-            Guard(raw + (ulong)Tables.Corps + (ulong)officer.Corps * 8, BitConverter.GetBytes(own.NativeAddress));
-            Guard(raw + (ulong)Tables.Forces + (ulong)force * 8, BitConverter.GetBytes(lord.NativeAddress));
-            RecordGuard(own.NativeAddress, own.Bytes, 0, 0x18);
-            RecordGuard(lord.NativeAddress, lord.Bytes, 0, 0x12);
+            foreach (RecordEdit edit in plan.Edits)
+            {
+                ValidateSameRecord(identity.Classes, edit, memory.Read(edit.Address, edit.Expected.Length));
+                RecordGuard(edit.Address, edit.Expected, 0, 8);
+                (int start, int length) = IdentityOf(edit.Kind);
+                RecordGuard(edit.Address, edit.Expected, start, length);
+                foreach (FieldDef field in LinkedFields.Of(edit.Kind).Concat(edit.Changes.Select(c => c.Field)).Distinct())
+                    RecordGuard(edit.Address, edit.Expected, field.Offset, field.Size);
+            }
         }
 
-        UnitRecord[] units = data.Units.Where(u => u.Commander == officer.Id).ToArray();
-        if (units.Length > 1) throw new InvalidOperationException(L.Transfers.MultipleUnits);
-        foreach (UnitRecord unit in units)
+        private ulong GuardWorld()
         {
-            ValidateSameRecord(identity.Classes, new(RecordKind.Unit, unit.Address, unit.Data, officer.Name, []), memory.Read(unit.Address, unit.Data.Length));
-            RecordGuard(unit.Address, unit.Data, 0, 0x5C);
-            RecordGuard(unit.Address, unit.Data, 0x13E, 0x1C);
-            if (unit.Data[0x25] != 0 || unit.Data[0x56] != 0 || unit.Data[0x140] != 0)
-                throw new InvalidOperationException(L.Transfers.UnitBusy(officer.Name));
-            checks.Add(new TransferCall(new(CommandAt(identity, 0x233440), unit.Address, 0), MustReturnZero: true));
-            IReadOnlyList<int> route = TransferRouting.Find(world, unit, force, home);
-            if (route.Count == 0)
-                throw new InvalidOperationException(L.Transfers.NoRoute(officer.Name, data.BaseName(home)));
-            evidence.Add(L.Transfers.RouteEvidence(officer.Name, unit.Slot, unit.Tile, route[^1], route.Count - 1, force));
+            ulong raw = Q(CommandWorldSlot(identity));
+            if (raw == 0 || raw + (ulong)Tables.Tiles != layout.Tables.Tile || Q(raw + 0x871E8) != layout.State)
+                throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
+            Guard(CommandWorldSlot(identity), BitConverter.GetBytes(raw));
+            Guard(raw + 0x871E8, BitConverter.GetBytes(layout.State));
+            Guard(layout.State + 0x24, memory.Read(layout.State + 0x24, 0x18));
+            return raw;
         }
 
-        // Clear old posts before native succession; do not erase a governor the game subsequently appoints.
-        foreach (RecordEdit edit in plan.Edits.Where(e => e.Kind != RecordKind.Officer))
-            foreach (FieldChange change in edit.Changes) Store(edit.Address + (ulong)change.Field.Offset, change.Field.Encode(change.Value));
-        if (officer.Status == 2)
+        private (Rec Destination, int Corps, int Force) GuardDestination(ulong raw, World world)
+        {
+            Rec destination = Map.Base(world, home) ?? throw new InvalidOperationException(L.Transfers.DestinationMissing);
+            int corps = destination.U16(0x30), force = Map.BaseForce(world, destination);
+            if (!Objects.Valid(world, destination) || corps is < 1 or > 51 || force is < 1 or > MaxPlayerForce)
+                throw new InvalidOperationException(L.Transfers.DestinationInvalid);
+            int plannedCorps = (int)plan.Edits.First(e => e.Kind == RecordKind.Officer).Changes
+                .Where(c => c.Field == OfficerFields.CorpsField).Select(c => c.Value).DefaultIfEmpty(officer.Corps).First();
+            bool ruler = officer.Status == 1;
+            if ((!ruler && corps != plannedCorps) || data.ForceOfCorps(corps) != force ||
+                ruler && (kind != Transfer.Move || force != data.ForceOfCorps(officer.Corps) ||
+                    !data.IsCity(home)))
+                throw new InvalidOperationException(L.Transfers.DestinationChanged);
+            RecordGuard(destination.NativeAddress, destination.Bytes, 0, 8);
+            RecordGuard(destination.NativeAddress, destination.Bytes, 0x2E, 4);
+            RecordGuard(destination.NativeAddress, destination.Bytes, 0x4E, 2);
+            RecordGuard(destination.NativeAddress, destination.Bytes, 0x69, 1);
+            Rec targetCorps = world.Table(Tables.Corps)[corps];
+            Guard(raw + (ulong)Tables.Corps + (ulong)corps * 8, BitConverter.GetBytes(targetCorps.NativeAddress));
+            RecordGuard(targetCorps.NativeAddress, targetCorps.Bytes, 0, 0x18);
+            if (ruler)
+            {
+                Rec own = world.Table(Tables.Corps)[officer.Corps];
+                Rec lord = world.Table(Tables.Forces)[force];
+                if (own.U16(0x12) != officer.Id || lord.U16(0x10) != officer.Id || own.U8(0x10) != force)
+                    throw new InvalidOperationException(L.Transfers.StateChanged);
+                Guard(raw + 0x158 + (ulong)officer.Id * 8, BitConverter.GetBytes(officer.Address));
+                Guard(raw + (ulong)Tables.Officers + (ulong)officer.Slot * 8, BitConverter.GetBytes(officer.Address));
+                Guard(raw + (ulong)Tables.Cities + (ulong)home * 8, BitConverter.GetBytes(destination.NativeAddress));
+                Guard(raw + (ulong)Tables.Corps + (ulong)officer.Corps * 8, BitConverter.GetBytes(own.NativeAddress));
+                Guard(raw + (ulong)Tables.Forces + (ulong)force * 8, BitConverter.GetBytes(lord.NativeAddress));
+                RecordGuard(own.NativeAddress, own.Bytes, 0, 0x18);
+                RecordGuard(lord.NativeAddress, lord.Bytes, 0, 0x12);
+            }
+            return (destination, corps, force);
+        }
+
+        private UnitRecord[] CheckRoutes(World world, int force)
+        {
+            UnitRecord[] units = data.Units.Where(u => u.Commander == officer.Id).ToArray();
+            if (units.Length > 1) throw new InvalidOperationException(L.Transfers.MultipleUnits);
+            foreach (UnitRecord unit in units)
+            {
+                ValidateSameRecord(identity.Classes, new(RecordKind.Unit, unit.Address, unit.Data, officer.Name, []), memory.Read(unit.Address, unit.Data.Length));
+                RecordGuard(unit.Address, unit.Data, 0, 0x5C);
+                RecordGuard(unit.Address, unit.Data, 0x13E, 0x1C);
+                if (unit.Data[0x25] != 0 || unit.Data[0x56] != 0 || unit.Data[0x140] != 0)
+                    throw new InvalidOperationException(L.Transfers.UnitBusy(officer.Name));
+                checks.Add(new TransferCall(new(CommandAt(identity, 0x233440), unit.Address, 0), MustReturnZero: true));
+                IReadOnlyList<int> route = TransferRouting.Find(world, unit, force, home);
+                if (route.Count == 0)
+                    throw new InvalidOperationException(L.Transfers.NoRoute(officer.Name, data.BaseName(home)));
+                evidence.Add(L.Transfers.RouteEvidence(officer.Name, unit.Slot, unit.Tile, route[^1], route.Count - 1, force));
+            }
+            return units;
+        }
+
+        private void PrepareSuccession(ulong raw, World world)
         {
             Rec old = world.Table(Tables.Corps)[officer.Corps];
             int oldForce = old.U8(0x10);
@@ -151,23 +189,27 @@ internal static partial class GameMemory
             Call(0x2E8E70, old.NativeAddress, 0, 1);
             evidence.Add(L.Transfers.SuccessionEvidence(officer.Corps));
         }
-        // A same-force corps merge may change the destination's corps during succession.
-        if (ruler)
-        {
-            // Compose 2DAE80's membership updates without constructing its personal travel command.
-            // Travel detaches an active commander, sets unit+150 bit 1 and prevents Unit_SendHome.
-            Rec origin = Map.Base(world, officer.BaseId) ?? throw new InvalidOperationException(L.Transfers.StateChanged);
-            RecordGuard(origin.NativeAddress, origin.Bytes, 0, 0x32);
-            Call(0x228710, origin.NativeAddress, (ulong)officer.Id);
-            if (corps != officer.Corps) Call(0x240C90, destination.NativeAddress, (ulong)officer.Corps);
-            Call(0x240CB0, officer.Address, (ulong)officer.Corps, 0);
-        }
-        else changes.Add(new TransferCall(new(CommandAt(identity, 0x240CB0), officer.Address, (ulong)corps, [0]), CorpsAt: destination.NativeAddress + 0x30));
-        foreach (RecordEdit edit in plan.Edits.Where(e => e.Kind == RecordKind.Officer))
-            foreach (FieldChange change in edit.Changes.Where(c => c.Field != OfficerFields.CorpsField))
-                Store(edit.Address + (ulong)change.Field.Offset, change.Field.Encode(change.Value));
 
-        if (ruler)
+        private void MoveOfficer(World world, Rec destination, int corps)
+        {
+            // A same-force corps merge may change the destination's corps during succession.
+            if (officer.Status == 1)
+            {
+                // Compose 2DAE80's membership updates without constructing its personal travel command.
+                // Travel detaches an active commander, sets unit+150 bit 1 and prevents Unit_SendHome.
+                Rec origin = Map.Base(world, officer.BaseId) ?? throw new InvalidOperationException(L.Transfers.StateChanged);
+                RecordGuard(origin.NativeAddress, origin.Bytes, 0, 0x32);
+                Call(0x228710, origin.NativeAddress, (ulong)officer.Id);
+                if (corps != officer.Corps) Call(0x240C90, destination.NativeAddress, (ulong)officer.Corps);
+                Call(0x240CB0, officer.Address, (ulong)officer.Corps, 0);
+            }
+            else changes.Add(new TransferCall(new(CommandAt(identity, 0x240CB0), officer.Address, (ulong)corps, [0]), CorpsAt: destination.NativeAddress + 0x30));
+            foreach (RecordEdit edit in plan.Edits.Where(e => e.Kind == RecordKind.Officer))
+                foreach (FieldChange change in edit.Changes.Where(c => c.Field != OfficerFields.CorpsField))
+                    Store(edit.Address + (ulong)change.Field.Offset, change.Field.Encode(change.Value));
+        }
+
+        private void ReassignPosts(World world, int force)
         {
             // 2DB0C5..2DB1C5: choose governors and then reconcile every corps of the force.
             // SelectGovernor's returned pointer must reach AssignGovernor on this same game frame.
@@ -186,7 +228,7 @@ internal static partial class GameMemory
             }
         }
 
-        foreach (UnitRecord unit in units)
+        private void ReturnUnit(ulong raw, World world, Rec destination, UnitRecord unit)
         {
             int group = BinaryPrimitives.ReadUInt16LittleEndian(unit.Data.AsSpan(0x58));
             if (group is >= 1 and <= 500)
@@ -213,7 +255,6 @@ internal static partial class GameMemory
             if (unit.Tile == Map.BaseHex(world, destination)) Call(0x29EDE0, unit.Address, destination.NativeAddress, 0);
             else Call(0x2EA1B0, unit.Address, 0, 0, 0);
         }
-        return new(officer, home, force, plan, units, guards, checks, changes, evidence);
     }
 
     private static IEnumerable<UnitRecord> ActiveUnits(IRecordMemory memory, GameIdentity identity, ulong raw)
