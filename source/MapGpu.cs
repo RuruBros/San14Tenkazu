@@ -194,7 +194,7 @@ internal sealed class GpuMap : IDisposable
         if (back != front) back?.Dispose();
         back = null;
         (width, height, dpi) = (pixelWidth, pixelHeight, dotsPerInch);
-        if (TargetCount < 3) back = MakeTarget(shared: true);
+        if (TargetCount < 3) back = TryMakeTarget();
         context.SetDpi(dpi, dpi);
     }
 
@@ -216,9 +216,25 @@ internal sealed class GpuMap : IDisposable
             candidate.Dispose();
         }
         if (TargetCount >= 3) { SkippedLocks++; return false; }
-        back = MakeTarget(shared: true);
-        return true;
+        back = TryMakeTarget();
+        return back is not null;
     }
+
+    // A lost device is often first seen here, when the map changes size: null, and Lost for the map to start over.
+    private FrameTarget? TryMakeTarget()
+    {
+        try { return MakeTarget(shared: true); }
+        catch (Exception ex) when (IsDeviceFailure(ex))
+        {
+            RenderError = ex.ToString();
+            Lost = true;
+            return null;
+        }
+    }
+
+    // Direct3D and Direct2D report through SharpGen, WPF's D3DImage as a COM error.
+    private static bool IsDeviceFailure(Exception error) =>
+        error is SharpGen.Runtime.SharpGenException or System.Runtime.InteropServices.COMException;
 
     private FrameTarget MakeTarget(bool shared)
     {
@@ -259,6 +275,7 @@ internal sealed class GpuMap : IDisposable
             Image.SetBackBuffer(WI.D3DResourceType.IDirect3DSurface9, surface.NativePointer, true);
             Image.AddDirtyRect(new W.Int32Rect(0, 0, front.Width, front.Height));
         }
+        catch (Exception ex) when (IsDeviceFailure(ex)) { RenderError = ex.ToString(); Lost = true; }
         finally { Image.Unlock(); }
     }
 
@@ -408,12 +425,13 @@ internal sealed class GpuMap : IDisposable
             ImageChanged?.Invoke();
             if (previous is not null) spareTargets.Add(previous);
             if (prepareNext) PrepareFrameTarget();
+            if (Lost) return false;
             frontReady = true;
             pending = false;
             PresentedFrames++;
             LastPresentDelay = Stopwatch.GetElapsedTime(submittedAt).TotalMilliseconds;
         }
-        catch (SharpGen.Runtime.SharpGenException) { Lost = true; return false; }
+        catch (Exception ex) when (IsDeviceFailure(ex)) { RenderError = ex.ToString(); Lost = true; return false; }
         finally
         {
             LastPresentWorkMs = Stopwatch.GetElapsedTime(presentAt).TotalMilliseconds;

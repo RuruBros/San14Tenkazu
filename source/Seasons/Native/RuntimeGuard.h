@@ -104,7 +104,14 @@ public:
         if(!previous)throw std::runtime_error("Original context state was not captured");
     }
     PipelineScope(const PipelineScope&)=delete;PipelineScope& operator=(const PipelineScope&)=delete;
-    ~PipelineScope() { if(previous)context->SwapDeviceContextState(previous.Get(),nullptr); }
+    // A reusable state outlives this scope with everything still bound to it. A
+    // render target left there keeps the game's back buffer referenced, and its
+    // next ResizeBuffers fails with DXGI_ERROR_INVALID_CALL.
+    ~PipelineScope() {
+        if(!previous)return;
+        context->OMSetRenderTargets(0,nullptr,nullptr);
+        context->SwapDeviceContextState(previous.Get(),nullptr);
+    }
     bool restorable()const{return bool(previous);}
 };
 

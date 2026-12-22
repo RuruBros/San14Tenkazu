@@ -1,10 +1,10 @@
 param([Parameter(Mandatory=$true)][string]$BuildDirectory,[switch]$November2026)
 $ErrorActionPreference='Stop'
 if($November2026){
-    $taskDll='df675e050e008e46c1b4192c02ff66f3f19258b3e5aea744477384a4517c2fd5'
-    $taskManifest='9e572a98cc5880db449f44652824f73ac8e2784f532fee7766dfe77fbb2fdefb'
+    $taskDll='5b068b8fec3bef4c25b06b9ba988bafc2f096e41537fe0e8a850cd3c58d189d7'
+    $taskManifest='0de0c9fcac89a7c9c7025b2ed3191150f12bfd9cc8037c231993274f9008fb20'
 }else{
-    $taskDll='62e964b1acc70188374da754a6bba8ea270e5f2643be742042adefa7e878535b'
-    $taskManifest='3a82dfdca149442bc7ee4082f452bf452172b1df7b8fcb9a64346ebb6f56c0aa'
+    $taskDll='3226032a2246c455f37fd76c96b6d54264d4bce3b15ec81e45e005d62bc1961c'
+    $taskManifest='43c811590d3437934b61a563dca9cbdc37b709fb0aa4cd6f84d9179fc151d3c8'
 }
 & (Join-Path $PSScriptRoot '..\BuildProfiles\PackNative.ps1') -Kind Season -BuildDirectory $BuildDirectory -DllSha256 $taskDll -ManifestSha256 $taskManifest -November2026:$November2026

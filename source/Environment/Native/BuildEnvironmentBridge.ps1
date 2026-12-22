@@ -6,7 +6,7 @@ $taskProfileHeaders=if($November2026){'..\..\BuildProfiles\November2026\Environm
 $taskGameProfile=Get-Content -LiteralPath (Join-Path $PSScriptRoot ("..\..\BuildProfiles\"+$taskManifest)) -Raw | ConvertFrom-Json
 $taskGameProfileHash=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot ("..\..\BuildProfiles\"+$taskManifest))).Hash.ToLowerInvariant()
 $taskFiles=@('EnvironmentBridge.cpp','EnvironmentProtocol.h','EnvironmentPolicy.h','EnvironmentSignatures.h','EnvironmentWeather.h','EnvironmentChecks.cpp','BuildEnvironmentBridge.ps1','EnvironmentNotification.h','EnvironmentNotificationSignatures.h','EnvironmentNoticeSound.h','GameBuildFacts.g.h')
-$taskFiles+=@('EnvironmentWeatherTiming.h','EnvironmentNoticeTrace.h','EnvironmentNoticeTraceStore.h')
+$taskFiles+=@('EnvironmentWeatherTiming.h','EnvironmentNoticeTrace.h','EnvironmentNoticeTraceStore.h','HookTransaction.h')
 $taskHeaders=@('GameBuildFacts.g.h','EnvironmentSignatures.h','EnvironmentNoticeSignatures.g.h')
 if($November2026){
     $taskFiles=@($taskFiles|Where-Object{$_ -cnotin $taskHeaders})+@($taskHeaders|ForEach-Object{Join-Path $taskProfileHeaders $_})
@@ -56,4 +56,4 @@ foreach($taskFile in $taskFiles){
 }
 & (Join-Path $PSScriptRoot '..\..\BuildProfiles\Validate.ps1')
 if((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot ("..\..\BuildProfiles\"+$taskManifest))).Hash.ToLowerInvariant() -cne $taskGameProfileHash){throw 'Game build profile changed during Native build.'}
-[ordered]@{nativeBuild=29;dllSha256=(Get-FileHash -LiteralPath (Join-Path $taskOut 'EnvironmentBridge.dll')).Hash.ToLower();hashes=$taskManifestHashes;protocolVersion=6;gameProfileId=$taskGameProfile.id;gameProfileSha256=$taskGameProfileHash;nativeContractId=$taskGameProfile.nativeContractId;nativeFixtureVerified=$true;liveGameVerified=$false} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $taskOut 'build.json') -Encoding UTF8
+[ordered]@{nativeBuild=30;dllSha256=(Get-FileHash -LiteralPath (Join-Path $taskOut 'EnvironmentBridge.dll')).Hash.ToLower();hashes=$taskManifestHashes;protocolVersion=6;gameProfileId=$taskGameProfile.id;gameProfileSha256=$taskGameProfileHash;nativeContractId=$taskGameProfile.nativeContractId;nativeFixtureVerified=$true;liveGameVerified=$false} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $taskOut 'build.json') -Encoding UTF8

@@ -2,7 +2,6 @@
 extern "C" __declspec(dllexport) const char San14BuildProfileIdentity[]=SAN14_BUILD_PROFILE_IDENTITY;
 #define NOMINMAX
 #include <windows.h>
-#include <tlhelp32.h>
 #include <sddl.h>
 #include <intrin.h>
 #include <cstring>
@@ -11,7 +10,7 @@ extern "C" __declspec(dllexport) const char San14BuildProfileIdentity[]=SAN14_BU
 #include <mutex>
 #include <vector>
 #include <string>
-#include "detours.h"
+#include "HookTransaction.h"
 #include "EnvironmentProtocol.h"
 #include "EnvironmentPolicy.h"
 #include <EnvironmentSignatures.h>
@@ -460,29 +459,12 @@ struct Scope {
 int __fastcall speed(void* unit) {Scope scope;int result=originalSpeed(unit);scope.preserve();try{return scope.session?scope.session->speed(unit,result):result;}
     catch(...){if(scope.session)scope.session->fail(ERROR_NOT_ENOUGH_MEMORY);return result;}}
 LONG transaction(bool attach) {
+    hook_transaction::Turn turn;if(turn.error)return turn.error;
     struct Exclusive {Exclusive(){AcquireSRWLockExclusive(&dispatch);}~Exclusive(){ReleaseSRWLockExclusive(&dispatch);}} exclusive;
-    struct Threads {std::vector<HANDLE> values;~Threads(){for(auto h:values)CloseHandle(h);}} threads;
-    LONG result=NO_ERROR;Handle snap{CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0)};
-    if(snap.value==INVALID_HANDLE_VALUE)result=GetLastError();
-    else {
-        THREADENTRY32 e{sizeof(e)};
-        if(!Thread32First(snap.value,&e))result=GetLastError();
-        else do {
-            if(e.th32OwnerProcessID!=GetCurrentProcessId()||e.th32ThreadID==GetCurrentThreadId())continue;
-            HANDLE h=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_SET_CONTEXT|THREAD_QUERY_INFORMATION,FALSE,e.th32ThreadID);
-            if(!h){result=GetLastError();break;}try{threads.values.push_back(h);}catch(...){CloseHandle(h);throw;}
-        } while(Thread32Next(snap.value,&e));
-        if(!result&&GetLastError()!=ERROR_NO_MORE_FILES)result=GetLastError();
-    }
-    if(!result) {
-        result=DetourTransactionBegin();if(!result) {
-            for(HANDLE h:threads.values){DWORD exit{};if(GetExitCodeThread(h,&exit)&&exit!=STILL_ACTIVE)continue;result=DetourUpdateThread(h);if(result)break;}
-            if(!result)result=attach?DetourAttach(reinterpret_cast<PVOID*>(&originalSpeed),reinterpret_cast<void*>(speed)):
-                DetourDetach(reinterpret_cast<PVOID*>(&originalSpeed),reinterpret_cast<void*>(speed));
-            if(!result)result=DetourTransactionCommit();else DetourTransactionAbort();
-        }
-    }
-    return result;
+    return hook_transaction::change(turn,[attach]()->LONG {
+        return attach?DetourAttach(reinterpret_cast<PVOID*>(&originalSpeed),reinterpret_cast<void*>(speed)):
+            DetourDetach(reinterpret_cast<PVOID*>(&originalSpeed),reinterpret_cast<void*>(speed));
+    });
 }
 bool protection(void* address,size_t size,DWORD expected) {
     MEMORY_BASIC_INFORMATION info{};if(!VirtualQuery(address,&info,sizeof(info)))return false;

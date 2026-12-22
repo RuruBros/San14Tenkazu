@@ -295,6 +295,61 @@ public partial class AiTreeTests
         Assert.Equal(gold, Assert.Single(AiEdits.Reapply(heap, trees, live, kept, values).Other).Value);
     }
 
+    // The game holds its file's values for a while after it starts, until the kept numbers go in again: writing another
+    // number then keeps them. One set back to the file's value, or undone, is no longer kept.
+    [Fact]
+    public void AKeptNumberStaysWhenAnotherIsWrittenBeforeItGoesInAgain()
+    {
+        AiTree[] file = AiTreeFile.Parse(MadeUp.File());
+        var heap = new MadeUp.Heap(file);
+        AiLiveTree[] live = AiMemory.Read(heap, MadeUp.Heap.ModuleBase, file);
+        var leaf = new AiGuideValue("더할 값", [new AiAnchor(AiTreeKind.Troops, 3, -1, 1)]);
+        var arg = new AiGuideValue("병사 기준", [new AiAnchor(AiTreeKind.Troops, 2, 0, 1)]);
+        AiGuideValue[] values = [leaf, arg];
+        string leafKey = AiAdjustments.Key(leaf), argKey = AiAdjustments.Key(arg);
+        Dictionary<string, int> Kept(IReadOnlyDictionary<string, int> before, IEnumerable<AiSlot> written) =>
+            AiEdits.Keep(before, AiEdits.Changed(heap, file, live, values), AiEdits.Keys(file, values, written));
+        var before = new Dictionary<string, int> { [leafKey] = 9 };
+
+        EditPlan plan = AiEdits.Plan(heap, file, live, "AI 시험", [(arg, 1500)]);
+        GameMemory.Apply(heap, TestGame.Classes, plan.Edits);
+        Dictionary<string, int> both = Kept(before, AiEdits.Slots(file, arg));
+        Assert.Equal(new Dictionary<string, int> { [leafKey] = 9, [argKey] = 1500 }, both);
+        Assert.Equal(both, Kept(before, AiEdits.Written(plan.Edits)));
+        Assert.Equal((leaf, 9), Assert.Single(AiEdits.Reapply(heap, file, live, both, values).Write));
+
+        List<RecordEdit> undo = Undo.Of(plan.Edits);
+        GameMemory.Apply(heap, TestGame.Classes, undo);
+        Assert.Equal(before, Kept(both, AiEdits.Written(undo)));
+
+        // The game holds the file's value already, so nothing is written, but the user asked for it.
+        Assert.Empty(AiEdits.Plan(heap, file, live, "AI 시험", [(leaf, 5)]).Edits);
+        Assert.Empty(Kept(before, AiEdits.Slots(file, leaf)));
+    }
+
+    // Kept numbers that cannot be read are not taken for none, and a save that fails leaves them as they were.
+    [Fact]
+    public void KeptNumbersOutliveAFileInUse()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), $"ai_values_{Guid.NewGuid():N}"), path = Path.Combine(folder, "ai_values.txt");
+        try
+        {
+            var kept = new AiAdjustments(path);
+            Assert.Empty(kept.Read("STAMP"));
+            kept.Save("STAMP", new Dictionary<string, int> { ["1:1827:-1:1"] = 3000 });
+            byte[] saved = File.ReadAllBytes(path);
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.Throws<IOException>(() => kept.Read("STAMP"));
+                Assert.Empty(kept.Load("STAMP"));
+                Assert.True(Record.Exception(() => kept.Save("STAMP", new Dictionary<string, int>())) is IOException or UnauthorizedAccessException);
+            }
+            Assert.Equal(saved, File.ReadAllBytes(path));
+            Assert.Equal(path, Assert.Single(Directory.GetFiles(folder)));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
     // The kept numbers are for one edition of the game's file: another stamp finds none.
     [Fact]
     public void KeptNumbersAreForTheFileTheyWereKeptFor()

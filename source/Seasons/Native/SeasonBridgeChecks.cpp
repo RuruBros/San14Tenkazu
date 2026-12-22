@@ -339,10 +339,21 @@ int main(int argc,char** argv){try{
                     }
                 }
             }
-            if(mode=="repeat"||mode=="color"||mode=="color-recreate"||mode=="color-variant")valid=valid&&!send(pipe,Stop,input.generation,sequence).error;
+            // The worker ends while its own record of the hook bytes differs, so it must leave the hooks alone.
+            if(mode=="recover")patches[0].installed[0]^=1;
+            if(mode=="repeat"||mode=="recover"||mode=="color"||mode=="color-recreate"||mode=="color-variant")valid=valid&&!send(pipe,Stop,input.generation,sequence).error;
             if(mode=="expire")Sleep(1200);
         }
         CloseHandle(pipe);worker.join();
+        if(mode=="recover"){
+            auto unconfirmed=[](const Recovery& r){return r.error==ERROR_INVALID_DATA&&!r.dispatchDetached&&!r.resourcesReleased;};
+            valid=valid&&unconfirmed(result)&&hooked&&current.load()&&!std::memcmp(patches[1].target,patches[1].installed.data(),patches[1].size);
+            auto again=result;valid=valid&&recover(input,again)==ERROR_INVALID_DATA&&unconfirmed(again)&&hooked;
+            auto other=input;++other.generation;valid=valid&&recover(other,again)==ERROR_INVALID_STATE&&unconfirmed(again);
+            valid=valid&&serve(other,true).error==ERROR_BUSY;
+            patches[0].installed[0]^=1;valid=valid&&!recover(input,result)&&!hooked&&!current.load();
+            valid=valid&&recover(input,again)==ERROR_INVALID_STATE;
+        }
         valid=valid&&!early&&!result.error&&result.callbacksDrained&&result.originalGpuState&&result.dispatchDetached&&result.protectionRestored&&result.resourcesReleased;
         observedTotal+=result.actualDraws;
         if(color){mockMesh(driver,0,0,0,0,918,1);valid=valid&&pixels()==originalPixels;}

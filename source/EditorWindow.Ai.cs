@@ -106,25 +106,27 @@ internal sealed partial class EditorWindow
         if (plan.Refused) { status.Text = plan.Refusal; return false; }
         bool written = plan.Edits.Count == 0 || await WriteAsync([.. plan.Edits]);
         if (written) MergeSnapshot();
-        if (written) await KeepAiAsync();
+        if (written) await KeepAiAsync(requests.SelectMany(r => AiEdits.Slots(trees, r.Value)));
         return written;
     }
 
-    // The numbers the game now holds otherwise than its file, kept for the next time it starts.
-    private async Task KeepAiAsync()
+    // The numbers the game now holds otherwise than its file, kept for the next time it starts; written are the places
+    // just written, whose earlier kept numbers no longer count (AiEdits.Keep).
+    private async Task KeepAiAsync(IEnumerable<AiSlot> written)
     {
         if (game is not { } identity || aiTrees is not { } trees) return;
         string stamp = aiStamp;
         var adjustments = ActiveAiAdjustments;
         try
         {
-            Dictionary<string, int> changed = await Task.Run(() =>
+            (Dictionary<string, int> changed, HashSet<string> keys) = await Task.Run(() =>
             {
+                AiGuideValue[] values = [.. AiBuildProfile.Values(AiBuildProfile.Pages(stamp, trees))];
                 AiLiveTree[] live = GameMemory.ReadAiTrees(identity, trees, stamp);
-                return GameMemory.ReadAi(identity, memory => AiEdits.Changed(memory, trees, live,
-                    AiBuildProfile.Values(AiBuildProfile.Pages(stamp, trees))));
+                return (GameMemory.ReadAi(identity, memory => AiEdits.Changed(memory, trees, live, values)), AiEdits.Keys(trees, values, written));
             });
-            if (game == identity && ReferenceEquals(aiTrees, trees)) adjustments.Save(stamp, changed);
+            if (game == identity && ReferenceEquals(aiTrees, trees))
+                adjustments.Save(stamp, AiEdits.Keep(adjustments.Read(stamp), changed, keys));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
             or System.ComponentModel.Win32Exception)

@@ -122,6 +122,72 @@ void hookChecks() {
     require(transaction(false)==NO_ERROR,"Detours native detach transaction");require(!std::memcmp(before,reinterpret_cast<void*>(fn),64),"native target bytes restored");
     auto empty=std::make_shared<Session>(Bootstrap{});require(finish(empty).complete==1,"pre-attach rejection owns no callback allocation");
 }
+__declspec(noinline) int __fastcall otherTarget(void* value){return int(reinterpret_cast<uint64_t>(value))+300;}
+Speed originalOther=otherTarget;
+__declspec(noinline) int __fastcall otherHook(void* value){return originalOther(value)+1;}
+LONG otherTransaction(bool attach){
+    hook_transaction::Turn turn;return hook_transaction::change(turn,[attach]()->LONG{
+        return attach?DetourAttach(reinterpret_cast<PVOID*>(&originalOther),reinterpret_cast<void*>(otherHook)):
+            DetourDetach(reinterpret_cast<PVOID*>(&originalOther),reinterpret_cast<void*>(otherHook));});
+}
+// Runs in its own process. Six threads allocate without a pause while they are suspended again and again, with as many
+// records per change as the game's threads need. Taking those records from the process heap stops this within a second.
+int heapContentionFixture(){
+    std::atomic<bool> stop{false};std::vector<std::thread> workers;hook_transaction::detail::Threads threads;
+    for(unsigned n=0;n<6;n++)workers.emplace_back([&stop,n]{
+        unsigned seed=n*7919+1;void* kept[64]{};
+        while(!stop){seed=seed*1103515245+12345;auto& slot=kept[(seed>>16)&63];std::free(slot);slot=std::malloc(16+(seed>>8)%((seed&0x10000000)?60000:400));}
+        for(auto value:kept)std::free(value);});
+    for(auto& worker:workers){HANDLE copy{};DuplicateHandle(GetCurrentProcess(),worker.native_handle(),GetCurrentProcess(),&copy,0,FALSE,DUPLICATE_SAME_ACCESS);threads.values.push_back(copy);}
+    auto records=[]()->LONG{void* values[120];for(auto& value:values)value=::operator new(16);for(auto value:values)::operator delete(value);return ERROR_CANCELLED;};
+    bool ok=true;unsigned changes=0;for(auto end=GetTickCount64()+3000;ok&&GetTickCount64()<end;changes++){HANDLE refused=nullptr;ok=hook_transaction::detail::attempt(threads,records,refused)==ERROR_CANCELLED;}
+    stop=true;for(auto& worker:workers)worker.join();return ok&&changes>1000?0:2;
+}
+bool finishesInOwnProcess(const wchar_t* mode){
+    wchar_t path[MAX_PATH]{};GetModuleFileNameW(nullptr,path,MAX_PATH);std::wstring line=L"\""+std::wstring(path)+L"\" "+mode;
+    STARTUPINFOW start{sizeof(start)};PROCESS_INFORMATION child{};
+    if(!CreateProcessW(path,line.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&start,&child))return false;
+    Handle process{child.hProcess},thread{child.hThread};DWORD exit=1;
+    if(WaitForSingleObject(process.value,15000)!=WAIT_OBJECT_0){TerminateProcess(process.value,9);return false;}
+    return GetExitCodeProcess(process.value,&exit)&&exit==0;
+}
+void transactionChecks(){
+    require(finishesInOwnProcess(L"heap-contention"),"code changes complete while suspended threads were using the process heap");
+    originalSpeed=target;originalOther=otherTarget;
+    {   // Threads that end around the snapshot are skipped or retried, never reported as a failed change.
+        std::atomic<bool> stop{false};std::atomic<unsigned> started{0};
+        std::vector<std::thread> makers;for(unsigned n=0;n<4;n++)makers.emplace_back([&]{while(!stop){std::thread([&]{++started;}).join();}});
+        while(started<20)Sleep(1);
+        LONG failed=NO_ERROR;for(unsigned n=0;n<8&&!failed;n++){failed=transaction(true);if(!failed)failed=transaction(false);}
+        stop=true;for(auto& maker:makers)maker.join();
+        require(!failed&&started>100,"code changes succeed while other threads keep ending");
+    }
+    {   // The two bridges change code from separate workers of one process.
+        std::atomic<LONG> failed{NO_ERROR};
+        std::thread other([&]{for(unsigned n=0;n<8&&!failed;n++){if(auto error=otherTransaction(true))failed=error;else if(auto undo=otherTransaction(false))failed=undo;}});
+        for(unsigned n=0;n<8&&!failed;n++){if(auto error=transaction(true))failed=error;else if(auto undo=transaction(false))failed=undo;}
+        other.join();require(!failed,"two workers changing different code take turns");
+    }
+    {
+        HANDLE taken=CreateEventW(nullptr,TRUE,FALSE,nullptr),release=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+        std::thread holder([&]{hook_transaction::Turn turn;SetEvent(taken);WaitForSingleObject(release,INFINITE);});
+        WaitForSingleObject(taken,INFINITE);bool edited=false;
+        hook_transaction::Turn late(50);auto refused=hook_transaction::change(late,[&]()->LONG{edited=true;return NO_ERROR;});
+        SetEvent(release);holder.join();CloseHandle(taken);CloseHandle(release);
+        require(refused==WAIT_TIMEOUT&&!edited,"a change without its turn reports the timeout and touches nothing");
+        wchar_t name[64]{};swprintf_s(name,L"Local\\San14Tenkazu.HookTransaction.%lu",GetCurrentProcessId());
+        Handle kept{CreateMutexW(nullptr,FALSE,name)};std::thread([&]{WaitForSingleObject(kept.value,INFINITE);}).join();
+        require(transaction(true)==NO_ERROR&&transaction(false)==NO_ERROR,"a turn left by an ended worker can be taken again");
+    }
+    {
+        void* inside=nullptr;hook_transaction::Turn turn;
+        auto refused=hook_transaction::change(turn,[&]()->LONG{auto* value=new uint64_t(1);inside=value;delete value;return ERROR_CANCELLED;});
+        auto outside=std::make_unique<uint64_t>(2);
+        require(refused==ERROR_CANCELLED&&hook_transaction::detail::inArena(inside)&&!hook_transaction::detail::inArena(outside.get()),
+            "records of a change use the arena and later allocations the heap");
+    }
+    require(target(reinterpret_cast<void*>(7))==107&&otherTarget(reinterpret_cast<void*>(7))==307,"changed targets are original again");
+}
 void customChecks() {
     Fixture f;f.message->flags=Flood;f.message->values.floodChance=1000;f.message->values.floodTroopsPercent=17;
     f.message->values.floodMoraleLoss=7;f.message->values.floodFoodPercent=23;f.climate(200,30000);f.seedFor(10,true);
@@ -507,6 +573,7 @@ void noticeArmingChecks(){
 }
 
 int main(int argc,char** argv) {
-    try{noticeArmingChecks();geographyReadChecks();excludedEffectsChecks();geographyChecks();sessionChecks();migratingFrameChecks();eligibilityChecks();disasterChecks(Flood,200,30000,10,0,true);disasterChecks(Wildfire,300,0,11,5,false);disasterChecks(Drought,300,0,12,0,false);disasterChecks(Blizzard,-50,30000,13,0,false);disasterChecks(Heatwave,300,0,14,0,false);customChecks();noticePageChecks();notificationChecks();presentationChecks();soundChecks();developerChecks();dispatchChecks();hookChecks();if(argc==2)vectors(argv[1]);return 0;}
+    if(argc==2&&!std::strcmp(argv[1],"heap-contention"))return heapContentionFixture();
+    try{noticeArmingChecks();geographyReadChecks();excludedEffectsChecks();geographyChecks();sessionChecks();migratingFrameChecks();eligibilityChecks();disasterChecks(Flood,200,30000,10,0,true);disasterChecks(Wildfire,300,0,11,5,false);disasterChecks(Drought,300,0,12,0,false);disasterChecks(Blizzard,-50,30000,13,0,false);disasterChecks(Heatwave,300,0,14,0,false);customChecks();noticePageChecks();notificationChecks();presentationChecks();soundChecks();developerChecks();dispatchChecks();hookChecks();transactionChecks();if(argc==2)vectors(argv[1]);return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

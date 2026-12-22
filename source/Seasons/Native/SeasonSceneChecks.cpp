@@ -522,6 +522,26 @@ o.a=float4(1000,0,0,1);o.t=float3(1,0,0);o.n=float3(0,1,0);o.uv=v;return o;})";
     require(rain0.first!=rain0.second&&snow0.first!=snow0.second&&rain0.second!=rain1.second&&snow0.second!=snow1.second,"Regional rain/snow failed actual animated GPU output");
     require(rain0.second!=snow0.second,"Rain and snowfall have identical appearance");
     std::cerr<<"PASS regional rain/snow animated GPU pixels, clear region, independent seasonal OFF, individual visual flags, original state restoration\n";
+    {   // The game resizes its back buffer between frames; a finished pass must not keep it referenced.
+        auto* window=CreateWindowExW(0,L"STATIC",L"",WS_OVERLAPPED,0,0,width,height,nullptr,nullptr,nullptr,nullptr);require(window!=nullptr,"Owned window creation failed");
+        ComPtr<IDXGIDevice> dxgi;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory> factory;hr(device.As(&dxgi));hr(dxgi->GetAdapter(&adapter));hr(adapter->GetParent(IID_PPV_ARGS(&factory)));
+        DXGI_SWAP_CHAIN_DESC cd{};cd.BufferDesc.Width=width;cd.BufferDesc.Height=height;cd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;cd.SampleDesc.Count=1;
+        cd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;cd.BufferCount=2;cd.OutputWindow=window;cd.Windowed=TRUE;cd.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        ComPtr<IDXGISwapChain> chain;hr(factory->CreateSwapChain(device.Get(),&cd,&chain));
+        std::memset(regional.weather,0,sizeof(regional.weather));regional.weather[0]=2;regional.flags=192;
+        for(bool seasonal:{false,true}){
+            auto p=weatherOnly;p.seasonal=seasonal;scene.fixtureWeather(regional);setup();SeasonSceneTicket ticket;
+            hr(scene.enter(context.Get(),p,3,0,ticket));context->Draw(3,0);require(scene.leave(context.Get(),ticket),"Back buffer scene restoration failed");
+            {
+                ComPtr<ID3D11Texture2D> back;ComPtr<ID3D11RenderTargetView> view;hr(chain->GetBuffer(0,IID_PPV_ARGS(&back)));hr(device->CreateRenderTargetView(back.Get(),nullptr,&view));
+                auto* bound=view.Get();context->OMSetRenderTargets(1,&bound,nullptr);require(scene.weather(context.Get(),p,view.Get())==S_OK,"Back buffer weather pass did not run");
+                ComPtr<ID3D11RenderTargetView> after;context->OMGetRenderTargets(1,&after,nullptr);require(after==view,"The game's own render target was not restored");
+                context->OMSetRenderTargets(0,nullptr,nullptr);
+            }
+            hr(chain->ResizeBuffers(2,width*2,height*2,DXGI_FORMAT_R8G8B8A8_UNORM,0));hr(chain->ResizeBuffers(2,width,height,DXGI_FORMAT_R8G8B8A8_UNORM,0));
+        }
+        chain.Reset();context->Flush();DestroyWindow(window);
+    }
     {
         auto original=regional;scene.fixtureWeather(original);require(scene.updateWeather(context.Get(),weatherOnly),"cache baseline rejected");
         auto before=scene.fixtureWeatherCounts();

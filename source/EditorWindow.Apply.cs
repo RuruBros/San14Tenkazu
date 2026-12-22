@@ -241,7 +241,7 @@ internal sealed partial class EditorWindow
         // can be tried again.
         if ((written || edits.Count == 0) && undoHistory.Count > 0 && undoHistory[^1].Edits == undo) undoHistory.RemoveAt(undoHistory.Count - 1);
         if (written) AfterWrite();
-        if (written && edits.Any(IsAi)) await KeepAiAsync();
+        if (written && edits.Any(IsAi)) await KeepAiAsync(AiEdits.Written(edits));
         UpdateControls();
     }
 }

@@ -44,6 +44,7 @@ source/Environment/Native/EnvironmentProtocol.h -text whitespace=cr-at-eol
 source/Environment/Native/EnvironmentPolicy.h -text whitespace=cr-at-eol
 source/Environment/Native/EnvironmentSignatures.h -text whitespace=cr-at-eol
 source/Environment/Native/EnvironmentWeather.h -text whitespace=cr-at-eol
+source/Environment/Native/HookTransaction.h -text whitespace=cr-at-eol
 source/Environment/Native/EnvironmentChecks.cpp -text whitespace=cr-at-eol
 source/Environment/Native/BuildEnvironmentBridge.ps1 -text whitespace=cr-at-eol
 source/Environment/Native/EnvironmentNotification.h -text whitespace=cr-at-eol

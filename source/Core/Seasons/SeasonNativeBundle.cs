@@ -9,16 +9,16 @@ namespace San14Tenkazu.Seasons;
 // A matching resident DLL uses its real path; the native path guard stays intact.
 internal static class SeasonNativeBundle
 {
-    internal const string DllHash="62e964b1acc70188374da754a6bba8ea270e5f2643be742042adefa7e878535b";
-    private const string ManifestHash="3a82dfdca149442bc7ee4082f452bf452172b1df7b8fcb9a64346ebb6f56c0aa";
-    private const string NovemberDllHash="df675e050e008e46c1b4192c02ff66f3f19258b3e5aea744477384a4517c2fd5";
-    private const string NovemberManifestHash="9e572a98cc5880db449f44652824f73ac8e2784f532fee7766dfe77fbb2fdefb";
+    internal const string DllHash="3226032a2246c455f37fd76c96b6d54264d4bce3b15ec81e45e005d62bc1961c";
+    private const string ManifestHash="43c811590d3437934b61a563dca9cbdc37b709fb0aa4cd6f84d9179fc151d3c8";
+    private const string NovemberDllHash="5b068b8fec3bef4c25b06b9ba988bafc2f096e41537fe0e8a850cd3c58d189d7";
+    private const string NovemberManifestHash="0de0c9fcac89a7c9c7025b2ed3191150f12bfd9cc8037c231993274f9008fb20";
     private static readonly string[] SourceNames=["SeasonBridge.cpp","SeasonBridgeProtocol.h","SeasonBridgeChecks.cpp",
         "FrameSignatures.h","PrepareSignature.h","RuntimeGuard.h","SeasonTreeColorGpu.h","SeasonTreeColorSource.hlsl","BuildSeasonBridge.ps1",
         "SeasonSceneChecks.cpp","SeasonSceneGpu.h","SeasonWeatherCapture.h","SeasonWorldGpu.h","SeasonShaderTranslation.h","SeasonShaderProfiles.h","SeasonShaderAdmission.h","SeasonGroundSourceGpu.h","SeasonTreeCatalog.h",
         "SeasonRiceGpu.h","SeasonRiceChecks.cpp","SeasonGameRice.hlsl","SeasonVegetation.hlsli",
         "tree-catalog.json","season_tree_catalog.py","SeasonWorldMatrix.hlsl","SeasonWorldPosition.hlsli","SeasonGameTree.hlsl","SeasonGameTerrain.hlsli",
-        "SeasonGameWeather.hlsl","SeasonGameParameters.hlsli","SeasonCommon.hlsli","SeasonTreeCoverage.hlsli","SeasonWeather.hlsli","EnvironmentWeather.h","EnvironmentNoticeTrace.h","SeasonNoticeArt.h","SeasonNoticeCausality.h","SeasonPerformance.h","SeasonPerformanceChecks.cpp","SeasonPerformanceWeather.h","EnvironmentWeatherTiming.h","GameBuildFacts.g.h"];
+        "SeasonGameWeather.hlsl","SeasonGameParameters.hlsli","SeasonCommon.hlsli","SeasonTreeCoverage.hlsli","SeasonWeather.hlsli","EnvironmentWeather.h","EnvironmentNoticeTrace.h","SeasonNoticeArt.h","SeasonNoticeCausality.h","SeasonPerformance.h","SeasonPerformanceChecks.cpp","SeasonPerformanceWeather.h","EnvironmentWeatherTiming.h","HookTransaction.h","GameBuildFacts.g.h"];
     private static readonly object Gate=new();
     private static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     private static bool November(GameBuildProfile profile)=>profile==GameBuildProfiles.NovemberNative;
@@ -75,7 +75,7 @@ internal static class SeasonNativeBundle
         foreach(var name in SourceNames)
         {
             string folder=Path.GetExtension(name) switch{".hlsl" or ".hlsli"=>"Shaders",".json"=>"Assets",".py"=>Path.Combine("..","Reverse"),_=>"Native"};
-            string path=name is "EnvironmentWeather.h" or "EnvironmentWeatherTiming.h" or "EnvironmentNoticeTrace.h"?Path.Combine(seasonDirectory,"..","Environment","Native",name):Path.Combine(seasonDirectory,folder,name);
+            string path=name is "EnvironmentWeather.h" or "EnvironmentWeatherTiming.h" or "EnvironmentNoticeTrace.h" or "HookTransaction.h"?Path.Combine(seasonDirectory,"..","Environment","Native",name):Path.Combine(seasonDirectory,folder,name);
             if(November(profile)&&name is ("GameBuildFacts.g.h" or "FrameSignatures.h" or "PrepareSignature.h"))
                 path=Path.Combine(seasonDirectory,"..","BuildProfiles","November2026","Seasons","Native",name);
             if(Hash(File.ReadAllBytes(path))!=Hash(files["sources/"+name]))

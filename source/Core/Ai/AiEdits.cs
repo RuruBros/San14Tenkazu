@@ -109,6 +109,26 @@ internal static class AiEdits
         return changed;
     }
 
+    // The places in the file's trees that a write set (or that [되돌리기] put back).
+    internal static IEnumerable<AiSlot> Written(IEnumerable<RecordEdit> edits) =>
+        from edit in edits where edit.AiSlots is not null from change in edit.Changes select edit.AiSlots![change.Field.Offset];
+
+    // The keys of the numbers that stand in any of these places.
+    internal static HashSet<string> Keys(AiTree[] trees, IEnumerable<AiGuideValue> values, IEnumerable<AiSlot> slots)
+    {
+        var places = slots.ToHashSet();
+        return values.Where(v => Slots(trees, v).Any(places.Contains)).Select(AiAdjustments.Key).ToHashSet();
+    }
+
+    // What to keep after a write: the numbers the game holds otherwise than its file (Changed); and those kept before
+    // which this write did not set, as the game may not hold them yet (they go in again a while after it starts).
+    internal static Dictionary<string, int> Keep(IReadOnlyDictionary<string, int> before, IReadOnlyDictionary<string, int> changed, IReadOnlySet<string> written)
+    {
+        var keep = before.Where(k => !written.Contains(k.Key)).ToDictionary(k => k.Key, k => k.Value);
+        foreach ((string key, int raw) in changed) keep[key] = raw;
+        return keep;
+    }
+
     // What to write again of the numbers kept: those the game holds at the file's value again (it started over from
     // its file); and those it holds at a third value, left as they are and told.
     internal static (List<(AiGuideValue Value, int Raw)> Write, List<(AiGuideValue Value, int? Now, int Kept)> Other) Reapply(
@@ -143,23 +163,33 @@ internal sealed class AiAdjustments(string path)
 
     internal Dictionary<string, int> Load(string stamp)
     {
+        try { return Read(stamp); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+
+    // As Load, but throws IOException or UnauthorizedAccessException when the file is there and cannot be read: what
+    // is saved from it would lose the numbers in it.
+    internal Dictionary<string, int> Read(string stamp)
+    {
         var kept = new Dictionary<string, int>();
-        try
-        {
-            if (!File.Exists(path)) return kept;
-            string[] lines = File.ReadAllLines(path);
-            if (lines.Length == 0 || lines[0].Trim() != stamp) return kept;
-            foreach (string line in lines.Skip(1))
-                if (line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var key, var raw] && int.TryParse(raw, out int value)) kept[key] = value;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        if (!File.Exists(path)) return kept;
+        string[] lines = File.ReadAllLines(path);
+        if (lines.Length == 0 || lines[0].Trim() != stamp) return kept;
+        foreach (string line in lines.Skip(1))
+            if (line.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [var key, var raw] && int.TryParse(raw, out int value)) kept[key] = value;
         return kept;
     }
 
-    // Throws IOException or UnauthorizedAccessException when it cannot be written.
+    // Throws IOException or UnauthorizedAccessException when it cannot be written; the file then stays as it was.
     internal void Save(string stamp, IReadOnlyDictionary<string, int> kept)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllLines(path, kept.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key} {k.Value}").Prepend(stamp));
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllLines(temporary, kept.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key} {k.Value}").Prepend(stamp));
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 }

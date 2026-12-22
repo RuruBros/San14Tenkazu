@@ -40,6 +40,7 @@ internal static class MapReloadChecks
         CheckMapReload();
         CheckRenderLogOrdering();
         CheckGpuReload();
+        CheckGpuRecovery();
         string json = JsonSerializer.Serialize(Results, new JsonSerializerOptions { WriteIndented = true });
         File.WriteAllText(Path.Combine(output, "results.json"), json);
         Console.WriteLine(json);
@@ -221,5 +222,54 @@ internal static class MapReloadChecks
                 Dirty = Get<bool>(map, "gpuDirty"), Hooked = Get<bool>(map, "gpuHooked"), LastFrame = Get<double>(map, "lastGpuFrame") });
         }
         finally { window.Close(); Pump(); Environment.SetEnvironmentVariable("SAN14_NO_GPU", "1"); }
+    }
+    // The device is lost and the first to see it is the resize of the map's window: a new renderer shows the map at the
+    // new size, with no error. When every new one fails too, WPF's own layers show it.
+    static void CheckGpuRecovery()
+    {
+        Environment.SetEnvironmentVariable("SAN14_NO_GPU", null);
+        var errors = new List<string>();
+        void Unhandled(object sender, WT.DispatcherUnhandledExceptionEventArgs e) { errors.Add(e.Exception.Message); e.Handled = true; }
+        WT.Dispatcher.CurrentDispatcher.UnhandledException += Unhandled;
+        var map = new MapSurface();
+        var window = Host(map);
+        GpuMap Presented()
+        {
+            var wait = Stopwatch.StartNew();
+            while (Get<GpuMap?>(map, "gpu") is not { PresentedFrames: > 0 } && wait.ElapsedMilliseconds < 3000) Pump(20);
+            return Get<GpuMap?>(map, "gpu") is { PresentedFrames: > 0 } shown ? shown : throw new InvalidOperationException("GPU frame was not presented");
+        }
+        try
+        {
+            window.Show();
+            GpuMap lost = Presented();
+            lost.ImageCreated += _ => throw new SharpGen.Runtime.SharpGenException(new SharpGen.Runtime.Result(unchecked((int)0x887A0005)));
+            window.Width = 520; Pump(300);
+            Require(errors.Count == 0, "Lost device reached the user as an error: " + string.Join(" / ", errors.Distinct()) + $" ({errors.Count})");
+            Require(lost.Lost && Get<bool>(lost, "disposed"), "Lost renderer was kept");
+            GpuMap renewed = Presented();
+            double scale = WM.VisualTreeHelper.GetDpi(map).DpiScaleX;
+            Require(!ReferenceEquals(lost, renewed) && !renewed.Lost && renewed.Image.PixelWidth == (int)Math.Round(map.ActualWidth * scale),
+                "New renderer does not show the map at the new size");
+
+            var render = typeof(MapSurface).GetMethod("RenderGpu", Hidden)!;
+            var setLost = typeof(GpuMap).GetProperty("Lost", Hidden)!;
+            int failures = 0;
+            while (Get<GpuMap?>(map, "gpu") is { } failing)
+            {
+                Require(++failures <= 20, "Failing renderers were made again without end");
+                setLost.SetValue(failing, true);
+                render.Invoke(map, null);
+            }
+            Pump(300);
+            Require(!map.UsesGpu && Get<W.FrameworkElement>(map, "world").IsVisible && Get<W.FrameworkElement>(map, "cities").IsVisible
+                && Get<GpuImageHost>(map, "gpuImage").Source is null && errors.Count == 0, "WPF layers did not take over from the failing GPU");
+            Results.Add(new { Case = "Lost GPU device seen by a resize, then failing every time", Passed = true, FailuresBeforeWpf = failures, Errors = errors.Count });
+        }
+        finally
+        {
+            WT.Dispatcher.CurrentDispatcher.UnhandledException -= Unhandled;
+            window.Close(); Pump(); Environment.SetEnvironmentVariable("SAN14_NO_GPU", "1");
+        }
     }
 }

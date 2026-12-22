@@ -185,9 +185,7 @@ internal sealed class SeasonNativeProcess:IDisposable
             receipt=EnvironmentProtocol.ReadRecovery(size=>Read((ulong)bootstrap.ToInt64(),size));
             if(!receipt.Confirmed(generation))
             {
-                // Retry the same closed session's recovery; never load another build/name or free live callback data.
-                var resident=Modules().Single(m=>m.Path.Equals(dll,StringComparison.OrdinalIgnoreCase));
-                CloseHandle(worker);worker=Launch(resident.Base+ExportRva(dll,"EnvironmentRecover"),bootstrap);Wait(worker,30000);
+                RetryRecovery("EnvironmentRecover");
                 receipt=EnvironmentProtocol.ReadRecovery(size=>Read((ulong)bootstrap.ToInt64(),size));
             }
             if(!receipt.Confirmed(generation))throw new IOException($"Environment recovery unconfirmed: error={receipt.Error}");
@@ -204,6 +202,21 @@ internal sealed class SeasonNativeProcess:IDisposable
         }
         allocations.Clear();released=true;log($"Environment recovered: frames={receipt.Frames}, thread={receipt.Thread}, error={receipt.Error}, runtimeError={receipt.Reserved}");return receipt;
     }
+    private SeasonRestoreReceipt SeasonReceipt(ulong generation)
+    {
+        var recovery=SeasonBridgeProtocol.Read<SeasonBridgeProtocol.Bootstrap>(Read((ulong)bootstrap.ToInt64(),448)).Recovery;
+        if(!recovery.Valid(generation))throw new InvalidDataException("Terminated native worker has no complete recovery receipt");
+        log($"Native terminated receipt: error={recovery.Error}, actualDraws={recovery.ActualDraws}, thread={recovery.RenderThread}");
+        return recovery.Receipt;
+    }
+    // Retry the same closed session's recovery; never load another build/name or free live callback data.
+    // The ended worker is kept until the retry has started, so a refused start can be tried again.
+    private void RetryRecovery(string export)
+    {
+        var resident=Modules().Single(m=>m.Path.Equals(dll,StringComparison.OrdinalIgnoreCase));
+        IntPtr retry=Launch(resident.Base+ExportRva(dll,export),bootstrap);
+        CloseHandle(worker);worker=retry;Wait(worker,30000);
+    }
     internal SeasonRestoreReceipt Recover(ulong generation)
     {
         if(released)return new(generation,true,true,true,true,true);
@@ -215,11 +228,8 @@ internal sealed class SeasonNativeProcess:IDisposable
         SeasonRestoreReceipt receipt=new(generation,true,true,true,true,true);
         if(worker!=IntPtr.Zero)
         {
-            Wait(worker,30000);
-            var input=SeasonBridgeProtocol.Read<SeasonBridgeProtocol.Bootstrap>(Read((ulong)bootstrap.ToInt64(),448));
-            if(!input.Recovery.Valid(generation))throw new InvalidDataException("Terminated native worker has no complete recovery receipt");
-            receipt=input.Recovery.Receipt;
-            log($"Native terminated receipt: error={input.Recovery.Error}, actualDraws={input.Recovery.ActualDraws}, thread={input.Recovery.RenderThread}");
+            Wait(worker,30000);receipt=SeasonReceipt(generation);
+            if(!receipt.Confirmed){RetryRecovery("SeasonBridgeRecover");receipt=SeasonReceipt(generation);}
         }
         bool code=originals.All(p=>Read(p.Address,p.Bytes.Length).AsSpan().SequenceEqual(p.Bytes)&&Query(p.Address).Protection==p.Protection);
         if(!receipt.Confirmed||!code)return receipt with{DispatchDetached=false,ProtectionRestored=false};

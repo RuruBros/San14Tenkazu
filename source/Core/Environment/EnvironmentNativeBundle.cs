@@ -10,12 +10,12 @@ namespace San14Tenkazu.EnvironmentRules;
 internal static class EnvironmentNativeBundle
 {
     // Updated only after native build/checks and exact source snapshot packaging.
-    internal const string DllHash="cc6ef30a41187b055e25f8577dc660063cf4c2ca5370fb28a05f83512c104565";
-    internal const string ManifestHash="591153077cdb337ae99269ae0c4ba78a038ce71b7f686080e7009c090cb3e7b5";
-    private const string NovemberDllHash="b02d7abb87ea7b334d9f9cae5f8bc3a14292d6b6cd33f6b5835156fb6f194d89";
-    private const string NovemberManifestHash="73f2ead2c791b78c464f2cec53b0756c19a8f49e7b31ae3a097c3d3cc46e3a1d";
+    internal const string DllHash="d6ddcbaa66d3760fb09a8427df9dbfb138737ea14216af59ec890f9b711491e1";
+    internal const string ManifestHash="f6f55c834e6f3ae96ff9442eefa0878cb04d264e087358e2c965e6242770b458";
+    private const string NovemberDllHash="1e4ebfb44879bcbfec90d3149d62cf3b8e912fec918eaa6bf528377097bf99cd";
+    private const string NovemberManifestHash="a0ccc483898c90bbeabc2c721214d19bf23b3870d6d4d87f02f52a77ea18a04f";
     internal static readonly (ulong Rva,int Size,string Hash)[] Targets=GameBuildFacts.EnvironmentTargets();
-    internal static readonly string[] SourceNames=["EnvironmentBridge.cpp","EnvironmentProtocol.h","EnvironmentPolicy.h","EnvironmentSignatures.h","EnvironmentWeather.h","EnvironmentWeatherTiming.h","EnvironmentChecks.cpp","BuildEnvironmentBridge.ps1","EnvironmentNotification.h","EnvironmentNotificationSignatures.h","EnvironmentNoticeSound.h","EnvironmentNoticeTrace.h","EnvironmentNoticeTraceStore.h","GameBuildFacts.g.h"];
+    internal static readonly string[] SourceNames=["EnvironmentBridge.cpp","EnvironmentProtocol.h","EnvironmentPolicy.h","EnvironmentSignatures.h","EnvironmentWeather.h","EnvironmentWeatherTiming.h","EnvironmentChecks.cpp","BuildEnvironmentBridge.ps1","EnvironmentNotification.h","EnvironmentNotificationSignatures.h","EnvironmentNoticeSound.h","EnvironmentNoticeTrace.h","EnvironmentNoticeTraceStore.h","HookTransaction.h","GameBuildFacts.g.h"];
     private static string Hash(byte[] value)=>Convert.ToHexString(SHA256.HashData(value)).ToLowerInvariant();
     private static bool November(GameBuildProfile profile)=>profile==GameBuildProfiles.NovemberNative;
     internal static string DllHashFor(GameBuildProfile profile)=>November(profile)?NovemberDllHash:DllHash;

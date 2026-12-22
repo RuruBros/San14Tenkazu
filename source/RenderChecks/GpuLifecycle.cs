@@ -8,6 +8,26 @@ internal static partial class RenderChecks
     {
         CheckGpuLifecycleMode(true);
         CheckGpuLifecycleMode(false);
+        CheckGpuTargetLoss();
+    }
+    // A device lost while the map changes size fails to make the new target: the map is told, not thrown at.
+    private static void CheckGpuTargetLoss()
+    {
+        foreach (bool deferred in new[] { false, true })
+        {
+            using GpuMap gpu = GpuMap.TryCreate() ?? throw new InvalidOperationException("GPU renderer unavailable");
+            gpu.Resize(128, 128, 96);
+            Require(gpu.Render(canvas => canvas.Clear(WM.Colors.Red)), "Frame before the device loss was not submitted");
+            if (!deferred) Finish(gpu);
+            gpu.ImageCreated += _ => throw new SharpGen.Runtime.SharpGenException(new SharpGen.Runtime.Result(unchecked((int)0x887A0005)));
+            gpu.Resize(196, 80, 96);
+            Require(gpu.Pending == deferred && gpu.Lost != deferred, "Only a resize that makes a target can see the lost device");
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            while (!gpu.Lost && watch.Elapsed.TotalSeconds < 5) gpu.Present();
+            Require(gpu.Lost && gpu.RenderError is not null, "Failed target creation did not report a lost device");
+            Require(!gpu.PrepareFrameTarget() && !gpu.Render(_ => { }) && !gpu.Present(), "Lost device accepted another frame");
+        }
+        Console.WriteLine(JsonSerializer.Serialize(new { LostDeviceDuringResizeReported = true }));
     }
     private static void CheckGpuLifecycleMode(bool useGpuFence)
     {

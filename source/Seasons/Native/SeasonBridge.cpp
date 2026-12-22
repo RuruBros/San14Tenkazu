@@ -7,7 +7,6 @@ extern "C" __declspec(dllexport) const char San14BuildProfileIdentity[]=SAN14_BU
 #include <FrameSignatures.h>
 #include <PrepareSignature.h>
 #include <windows.h>
-#include <tlhelp32.h>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <atomic>
@@ -22,7 +21,7 @@ extern "C" __declspec(dllexport) const char San14BuildProfileIdentity[]=SAN14_BU
 #ifdef SEASON_BRIDGE_FIXTURE
 #include <iostream>
 #endif
-#include "detours.h"
+#include "../../Environment/Native/HookTransaction.h"
 using Microsoft::WRL::ComPtr;
 using namespace seasons::bridge;
 #include "SeasonTreeColorGpu.h"
@@ -507,24 +506,14 @@ void initialize(bool diagnostic=false){using namespace season::frame;patches.res
     }
 }
 LONG transaction(bool attach,size_t first=0){
-    AcquireSRWLockExclusive(&presentDispatch);AcquireSRWLockExclusive(&dispatch);std::vector<HANDLE> threads;LONG result=NO_ERROR;
-    auto snap=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
-    if(snap==INVALID_HANDLE_VALUE)result=GetLastError();
-    else{
-        THREADENTRY32 e{sizeof(e)};if(!Thread32First(snap,&e))result=GetLastError();
-        else do{if(e.th32OwnerProcessID!=GetCurrentProcessId()||e.th32ThreadID==GetCurrentThreadId())continue;
-            auto h=OpenThread(THREAD_SUSPEND_RESUME|THREAD_GET_CONTEXT|THREAD_SET_CONTEXT|THREAD_QUERY_INFORMATION,FALSE,e.th32ThreadID);
-            if(!h){result=GetLastError();break;}
-            try{threads.push_back(h);}catch(...){CloseHandle(h);result=ERROR_NOT_ENOUGH_MEMORY;break;}
-        }while(Thread32Next(snap,&e));
-        if(result==NO_ERROR&&GetLastError()!=ERROR_NO_MORE_FILES)result=GetLastError();CloseHandle(snap);
-    }
-    if(!result){result=DetourTransactionBegin();if(!result){
-        for(auto h:threads){DWORD exit{};if(GetExitCodeThread(h,&exit)&&exit!=STILL_ACTIVE)continue;result=DetourUpdateThread(h);if(result)break;}
-        if(!result)for(size_t i=first;i<patches.size();i++){auto& p=patches[i];result=attach?DetourAttach(p.original,p.replacement):DetourDetach(p.original,p.replacement);if(result)break;}
-        if(!result)result=DetourTransactionCommit();else DetourTransactionAbort();
-    }}
-    for(auto h:threads)CloseHandle(h);ReleaseSRWLockExclusive(&dispatch);ReleaseSRWLockExclusive(&presentDispatch);return result;
+    hook_transaction::Turn turn;if(turn.error)return turn.error;
+    AcquireSRWLockExclusive(&presentDispatch);AcquireSRWLockExclusive(&dispatch);
+    const auto result=hook_transaction::change(turn,[&]()->LONG{
+        for(size_t i=first;i<patches.size();i++){auto& p=patches[i];
+            if(auto error=attach?DetourAttach(p.original,p.replacement):DetourDetach(p.original,p.replacement))return error;}
+        return NO_ERROR;
+    });
+    ReleaseSRWLockExclusive(&dispatch);ReleaseSRWLockExclusive(&presentDispatch);return result;
 }
 bool restoreProtection(Patch& p){
     MEMORY_BASIC_INFORMATION info{};if(!VirtualQuery(p.target,&info,sizeof(info)))return false;
@@ -747,15 +736,25 @@ Recovery serve(const Bootstrap& input,bool fixture=false){
     }
     io.stop();DisconnectNamedPipe(pipe);return io.receipt;
 }
+// Repeats the recovery of the session whose worker ended without confirming it. It works on that session's own hooks and
+// saved bytes under the same checks; without such a session the earlier receipt is left as it is.
+DWORD recover(const Bootstrap& input,Recovery& receipt){
+    std::unique_lock guard(connection);auto s=current.load();
+    if(!s||s->input.generation!=input.generation||s->input.controllerPid!=input.controllerPid)return ERROR_INVALID_STATE;
+    receipt=finish(s,hooked.load());return receipt.error;
+}
 }
 #ifndef SEASON_BRIDGE_FIXTURE
+static bool validBootstrap(const Bootstrap& input){
+    return input.magic==Magic&&input.version==Version&&input.size==sizeof(Bootstrap)&&input.generation&&
+        input.controllerPid&&input.leaseMs>=1000&&input.leaseMs<=5000&&input.module==reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr))&&
+        input.world&&input.state&&input.manager&&input.scene&&input.driver&&input.device&&input.context&&
+        input.pipe[127]==0&&!wcsncmp(input.pipe,L"\\\\.\\pipe\\san14-seasons-",23);
+}
 extern "C" __declspec(dllexport) DWORD WINAPI SeasonBridgeSession(Bootstrap* request){
     if(!request)return ERROR_INVALID_PARAMETER;Bootstrap input{};
     if(!copyBootstrap(&input,request))return ERROR_INVALID_ADDRESS;
-    if(input.magic!=Magic||input.version!=Version||input.size!=sizeof(Bootstrap)||!input.generation||
-       !input.controllerPid||input.leaseMs<1000||input.leaseMs>5000||input.module!=reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr))||
-       !input.world||!input.state||!input.manager||!input.scene||!input.driver||!input.device||!input.context||
-       input.pipe[127]!=0||wcsncmp(input.pipe,L"\\\\.\\pipe\\san14-seasons-",23))return ERROR_INVALID_PARAMETER;
+    if(!validBootstrap(input))return ERROR_INVALID_PARAMETER;
     HMODULE pinned{};if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
         reinterpret_cast<LPCWSTR>(&SeasonBridgeSession),&pinned))return GetLastError();
     Recovery receipt{};
@@ -770,6 +769,14 @@ extern "C" __declspec(dllexport) DWORD WINAPI SeasonBridgeSession(Bootstrap* req
     // The controller reads this complete immutable receipt only after this exact
     // worker handle is signaled. No running-request readback/cancel-byte race.
     request->recovery=receipt;return receipt.error;
+}
+extern "C" __declspec(dllexport) DWORD WINAPI SeasonBridgeRecover(Bootstrap* request){
+    if(!request)return ERROR_INVALID_PARAMETER;Bootstrap input{};
+    if(!copyBootstrap(&input,request))return ERROR_INVALID_ADDRESS;
+    if(!validBootstrap(input))return ERROR_INVALID_PARAMETER;
+    auto receipt=input.recovery;DWORD error;
+    try{error=recover(input,receipt);}catch(...){return ERROR_NOT_ENOUGH_MEMORY;}
+    request->recovery=receipt;return error;
 }
 BOOL WINAPI DllMain(HINSTANCE h,DWORD reason,LPVOID){if(reason==DLL_PROCESS_ATTACH)DisableThreadLibraryCalls(h);return TRUE;}
 #endif

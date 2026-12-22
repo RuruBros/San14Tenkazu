@@ -214,13 +214,13 @@ internal sealed partial class MapSurface : WC.Grid
 
     // The map drawn by GpuMap into one picture. WPF's own layers stay in the tree, hidden, as what the frame
     // is drawn from (and as the fallback where there is no GPU renderer).
-    private void StartGpu()
+    private void StartGpu(bool allowed = true)
     {
         presentedView = default;
         presentedTransform = WM.Matrix.Identity;
         publishedComposition = double.NaN;
         // SAN14_NO_GPU=1 keeps WPF drawing the map (for a machine where the GPU renderer misbehaves).
-        gpu = Environment.GetEnvironmentVariable("SAN14_NO_GPU") == "1" ? null : GpuMap.TryCreate();
+        gpu = !allowed || Environment.GetEnvironmentVariable("SAN14_NO_GPU") == "1" ? null : GpuMap.TryCreate();
         bool on = gpu is not null;
         world.Visibility = cities.Visibility = units.Visibility = on ? W.Visibility.Collapsed : W.Visibility.Visible;
         environmentLayer.Visibility=on?W.Visibility.Collapsed:W.Visibility.Visible;
@@ -244,6 +244,27 @@ internal sealed partial class MapSurface : WC.Grid
         RequestFrame();
     }
 
+    private const int MaxGpuLosses = 5;
+    private int gpuLosses;
+
+    // The device was lost: start over with a new one (everything is uploaded again). When new ones keep failing before
+    // any of them shows a frame, WPF's own layers draw the map instead.
+    private void RecoverGpu(int width, int height)
+    {
+        if (gpu is not { } lost) return;
+        renderLog?.Record("device-lost", zoom, IsMoving, width, height, lost, framePhases, UnitProfile, LastPrepareMs, gpuFrame.Count);
+        gpuLosses = lost.PresentedFrames > 0 ? 1 : gpuLosses + 1;
+        gpuImage.Source = null;
+        lost.Dispose();
+        StartGpu(allowed: gpuLosses <= MaxGpuLosses);
+        if (gpu is not null) return;
+        gpuDirty = false;
+        ApplyView();
+        cities.Redraw();
+        units.Redraw();
+        environmentLayer.Redraw();
+    }
+
     private int gpuPublishQueued;
     private void QueueGpuPublish(GpuMap renderer)
     {
@@ -256,7 +277,7 @@ internal sealed partial class MapSurface : WC.Grid
             PublishGpuFrame();
             // Prepare the newest requested view while WPF consumes the completed image.
             // The worker holds one frame and publication is paced by composition.
-            if (gpuDirty && !renderer.Pending) RenderGpu();
+            if (renderer.Lost || gpuDirty && !renderer.Pending) RenderGpu();
         }));
     }
 
@@ -330,12 +351,13 @@ internal sealed partial class MapSurface : WC.Grid
         {
             return;
         }
-        if (gpu.Lost)
+        if (gpu.Lost) { RecoverGpu(width, height); return; }
+        if (!gpuDirty) return;
+        if (!gpu.HasFrameTarget && (inGpuComposition || !gpu.PrepareFrameTarget()))
         {
-            renderLog?.Record("device-lost", zoom, IsMoving, width, height, gpu, framePhases, UnitProfile, LastPrepareMs, gpuFrame.Count);
-            gpuImage.Source = null; gpu.Dispose(); StartGpu(); return;
+            if (gpu.Lost) RecoverGpu(width, height);
+            return;
         }
-        if (!gpuDirty || !gpu.HasFrameTarget && (inGpuComposition || !gpu.PrepareFrameTarget())) return;
         gpuDirty = false;
         double viewAt = Now;
         long preparedAt = Stopwatch.GetTimestamp();
@@ -352,12 +374,7 @@ internal sealed partial class MapSurface : WC.Grid
                 center, (Now - viewAt) * 1000);
         }
         else gpuDirty = true;
-        if (!gpu.Lost) return;
-        // The device was lost: start over with a new one (everything is uploaded again).
-        renderLog?.Record("device-lost", zoom, IsMoving, width, height, gpu, framePhases, UnitProfile, LastPrepareMs, gpuFrame.Count);
-        gpuImage.Source = null;
-        gpu.Dispose();
-        StartGpu();
+        if (gpu.Lost) RecoverGpu(width, height);
     }
 
     private void PublishGpuFrame()
