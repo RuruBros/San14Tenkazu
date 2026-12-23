@@ -9,6 +9,7 @@
     <RootNamespace>San14Tenkazu</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\BuildProfiles\modules.json" LogicalName="BuildProfiles.modules.json" />
     <EmbeddedResource Include="..\BuildProfiles\current.json" LogicalName="BuildProfiles.current.json" />
     <EmbeddedResource Include="..\BuildProfiles\november2026.json" LogicalName="BuildProfiles.november2026.json" />
     <EmbeddedResource Include="BuildProfiles\NovemberCommands.json" LogicalName="BuildProfiles.NovemberCommands.json" />

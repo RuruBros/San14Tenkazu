@@ -10,20 +10,18 @@ namespace San14Tenkazu.EnvironmentRules;
 internal static class EnvironmentNativeBundle
 {
     // Updated only after native build/checks and exact source snapshot packaging.
-    internal const string DllHash="d6ddcbaa66d3760fb09a8427df9dbfb138737ea14216af59ec890f9b711491e1";
-    internal const string ManifestHash="f6f55c834e6f3ae96ff9442eefa0878cb04d264e087358e2c965e6242770b458";
-    private const string NovemberDllHash="1e4ebfb44879bcbfec90d3149d62cf3b8e912fec918eaa6bf528377097bf99cd";
-    private const string NovemberManifestHash="a0ccc483898c90bbeabc2c721214d19bf23b3870d6d4d87f02f52a77ea18a04f";
+    private static NativeBinding Binding(GameBuildProfile profile) => GameModules.Require(profile, NativeModule.Environment);
+    internal static string DllHashFor(GameBuildProfile profile) => Binding(profile).DllSha256;
+    internal static string DllHash => DllHashFor(GameBuildProfiles.Current);
     internal static readonly (ulong Rva,int Size,string Hash)[] Targets=GameBuildFacts.EnvironmentTargets();
     internal static readonly string[] SourceNames=["EnvironmentBridge.cpp","EnvironmentProtocol.h","EnvironmentPolicy.h","EnvironmentSignatures.h","EnvironmentWeather.h","EnvironmentWeatherTiming.h","EnvironmentChecks.cpp","BuildEnvironmentBridge.ps1","EnvironmentNotification.h","EnvironmentNotificationSignatures.h","EnvironmentNoticeSound.h","EnvironmentNoticeTrace.h","EnvironmentNoticeTraceStore.h","HookTransaction.h","GameBuildFacts.g.h"];
     private static string Hash(byte[] value)=>Convert.ToHexString(SHA256.HashData(value)).ToLowerInvariant();
-    private static bool November(GameBuildProfile profile)=>profile==GameBuildProfiles.NovemberNative;
-    internal static string DllHashFor(GameBuildProfile profile)=>November(profile)?NovemberDllHash:DllHash;
-    private static IEnumerable<string> Sources(GameBuildProfile profile)=>November(profile)
-        ? SourceNames.Append("EnvironmentNoticeSignatures.g.h") : SourceNames;
+    private static IEnumerable<string> Sources(GameBuildProfile profile) =>
+        SourceNames.Union(Binding(profile).Headers, StringComparer.Ordinal);
     private static Dictionary<string,byte[]> Read(GameBuildProfile profile)
     {
-        string resource=November(profile)?"Environment.EnvironmentBridge.November2026.zip":"Environment.EnvironmentBridge.zip";
+        var binding = Binding(profile);
+        string resource = "Environment." + binding.Bundle;
         using var stream=typeof(EnvironmentNativeBundle).Assembly.GetManifestResourceStream(resource)??throw new InvalidDataException("Environment bundle missing");
         using var zip=new ZipArchive(stream);
         var names=Sources(profile).Select(n=>"sources/"+n).Concat(["EnvironmentBridge.dll","build.json"]).ToHashSet();
@@ -34,7 +32,7 @@ internal static class EnvironmentNativeBundle
             using var source=entry.Open();using var bytes=new MemoryStream();source.CopyTo(bytes);result.Add(entry.FullName,bytes.ToArray());
         }
         if(result.Count!=names.Count||Hash(result["EnvironmentBridge.dll"])!=DllHashFor(profile)||
-            Hash(result["build.json"])!=(November(profile)?NovemberManifestHash:ManifestHash))throw new InvalidDataException("Environment bundle hash differs");
+            Hash(result["build.json"])!=binding.ManifestSha256)throw new InvalidDataException("Environment bundle hash differs");
         using var json=JsonDocument.Parse(System.Text.Encoding.UTF8.GetString(result["build.json"]).TrimStart('\uFEFF'));
         if(json.RootElement.GetProperty("protocolVersion").GetUInt32()!=EnvironmentProtocol.Version)throw new InvalidDataException("Environment bundle protocol differs");
         profile.VerifyNativeManifest(json.RootElement);
@@ -51,17 +49,19 @@ internal static class EnvironmentNativeBundle
 #endif
     internal static void VerifySources(string path)
     {
-        VerifySources(path,GameBuildProfiles.Current);
-        VerifySources(path,GameBuildProfiles.NovemberNative);
+        foreach (var edition in GameBuildProfiles.Editions)
+            if (GameModules.For(edition.Native)?.Native.ContainsKey(NativeModule.Environment) == true)
+                VerifySources(path, edition.Native);
     }
     private static void VerifySources(string path,GameBuildProfile profile)
     {
         var files=Read(profile);
         foreach(string name in Sources(profile))
         {
-            string native=November(profile)&&name is ("GameBuildFacts.g.h" or "EnvironmentSignatures.h" or "EnvironmentNoticeSignatures.g.h")
-                ? Path.Combine(path,"..","BuildProfiles","November2026","Environment","Native") : Path.Combine(path,"Native");
-            if(Hash(File.ReadAllBytes(Path.Combine(native,name)))!=Hash(files["sources/"+name]))throw new InvalidDataException("Environment checkout source differs: "+name);
+            string file = Binding(profile).Headers.Contains(name)
+                ? GameModules.For(profile)!.HeaderPath(path, NativeModule.Environment, name)
+                : Path.Combine(path, "Native", name);
+            if (Hash(File.ReadAllBytes(file)) != Hash(files["sources/" + name])) throw new InvalidDataException("Environment checkout source differs: "+name);
         }
     }
     internal static string Resolve(GameIdentity identity,string root,Action<string> log)

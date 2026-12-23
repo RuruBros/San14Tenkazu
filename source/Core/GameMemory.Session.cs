@@ -4,8 +4,7 @@ internal static partial class GameMemory
 {
     internal static GameSessionObservation ReadSession(GameIdentity identity)
     {
-        var layout = identity.Verified && identity.ExeHash.Equals(VerifiedExeHash, StringComparison.OrdinalIgnoreCase)
-            ? GameSessionReader.Original : identity.DataProfile?.Session;
+        var layout = identity.SessionLayout;
         if (layout is null)
             return new(GameSessionPhase.Unsupported, 0, 0, [], "Executable has no registered session layout");
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChanged);

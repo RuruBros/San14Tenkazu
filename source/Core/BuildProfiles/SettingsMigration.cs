@@ -107,12 +107,14 @@ internal static class SettingsMigration
         // No process ID, pointer, allocation ownership, prepared receipt, or experience data is copied.
         return new(1, target, source.Settings, source.ConvertExperience);
     }
-    internal static RuleImportPlan PlanRules(RuleProfile source, RuleProfile targetBaseline, SettingsMigrationPolicy? policy = null)
+    internal static RuleImportPlan PlanRules(RuleProfile source, RuleProfile targetBaseline, SettingsMigrationPolicy? policy = null,
+        Func<string, bool>? available = null)
     {
         source = source.Upgrade(); source.Validate(); targetBaseline.Validate();
         (policy ?? SettingsMigrationPolicy.Product).Require(source.Build, targetBaseline.Build, false);
         var compatibility = new RuleImportCompatibility(source, targetBaseline);
-        var candidates = source.Overrides.Where(compatibility.Eligible).ToDictionary(o => o.Key, o => o.Value);
+        var candidates = source.Overrides.Where(o => (available is null || available(o.Key.Table)) && compatibility.Eligible(o))
+            .ToDictionary(o => o.Key, o => o.Value);
         compatibility.KeepCompatible(candidates, targetBaseline.Desired);
         var changes = new List<RuleChange>();
         var conflicts = new List<RuleImportConflict>();

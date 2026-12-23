@@ -17,11 +17,15 @@ internal sealed record GameCommandProfile(string ExeHash, Dictionary<ulong, Game
     private static readonly Lazy<GameCommandProfile> November = new(Load);
 
     internal static GameCommandProfile? Find(GameIdentity identity) =>
-        identity.DataProfile is not null && GameBuildProfiles.FindNative(identity) == GameBuildProfiles.NovemberNative
-            ? November.Value : null;
+        identity.Modules is { Adapter: BuildAdapter.November2026, Commands.IsEmpty: false } ? November.Value : null;
 
-    internal static bool Supports(GameIdentity identity, ulong legacyRva) =>
-        identity.Verified || Find(identity)?.Functions.ContainsKey(legacyRva) == true;
+    internal static bool Supports(GameIdentity identity, GameCommand command) =>
+        identity.Modules is { } modules && modules.Commands.Contains(command) &&
+        (modules.Adapter == BuildAdapter.Original ||
+         Find(identity) is { } profile && GameMemory.HasCommandBindings(profile, command));
+
+    internal static bool SupportsAny(GameIdentity identity) =>
+        identity.Modules is { } modules && modules.Commands.Any(command => Supports(identity, command));
 
     internal GameCommandTarget Target(ulong legacyRva) => Functions.TryGetValue(legacyRva, out var target)
         ? target : throw new InvalidOperationException(L.Calls.WhyUnverified);

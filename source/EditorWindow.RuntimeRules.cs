@@ -65,6 +65,7 @@ internal sealed partial class EditorWindow
         runtimeRulesChanging = true; ++ruleRevision; SetBusy(true, scanning: false); window.SetBusy(true);
         try
         {
+            RuntimeRuleBuildProfile.RequireSettings(identity, settings);
             using var importedGuard = window.ImportedSource?.Guard();
             window.ImportedSource?.Archive(Path.Combine(Path.GetDirectoryName(preferences.PathName)!, "settings-history"));
             var preference = new RuntimeRulePreference(1, identity.ExeHash, settings, convert);
@@ -119,6 +120,7 @@ internal sealed partial class EditorWindow
             ShowRuntimeRuleNotice(identity, L.GameSettingsUi.AdoptedCurrentRules);
         }
         preference.CheckBuild(identity.ExeHash);
+        RuntimeRuleBuildProfile.RequireSettings(identity, preference.Settings);
         if (current is null)
         {
             ShowRuntimeRuleNotice(identity, L.GameSettingsUi.UnknownRulesDeferred);

@@ -359,20 +359,22 @@ internal sealed partial class EditorWindow : W.Window
         bool connected = snapshot is not null && !layoutRecovering;
         var profile = game?.DataProfile;
         bool dataEditable = !busy && connected && (profile is null || writesAllowed);
-        bool nativeEditable = dataEditable && (profile is null || game is { } identity && GameCommandProfile.Find(identity) is not null);
+        bool CanRun(GameCommand command) => dataEditable && game is { } identity && GameCommandProfile.Supports(identity, command);
         UpdateCalendarControls(connected);
         connectButton.IsEnabled = !busy && !automaticGameChecking;
         UpdateRegisteredButton();
         reloadButton.IsEnabled = !busy && connected;
-        runtimeRulesButton.IsEnabled = !busy && !automaticGameChecking;
-        if(rulesImportButton is {} import)import.IsEnabled=!busy&&connected&&!RulesPending&&ruleKept?.Profile is not null&&game is {} rulesIdentity&&SupportsRuleTables(rulesIdentity);
-        map.AiEnabled = !busy;
+        runtimeRulesButton.IsEnabled = !busy && !automaticGameChecking && (game is not { } attached || RuntimeRuleBuildProfile.Supports(attached));
+        if (rulesImportButton is { } import)
+            import.IsEnabled = !busy && connected && !RulesPending && ruleKept?.Profile is { } baseline &&
+                game is { } rulesIdentity && SupportsRuleTables(rulesIdentity) && ImportTables(rulesIdentity, VisibleRules(), baseline).Count > 0;
+        map.AiEnabled = !busy && game?.ReadOnly != true;
         // [검색 취소] only matters while the slow memory search runs; during [일괄 부활] the same button stops the batch.
         bool batchRunning = batchStop is not null;
         cancelButton.Visibility = busy && (scanCancellation is not null || batchRunning) ? W.Visibility.Visible : W.Visibility.Collapsed;
         cancelButton.Text = batchRunning ? L.BatchRevival.Stop : L.Window.CancelSearch;
         cancelButton.ToolTip = batchRunning ? L.BatchRevival.StopTip : L.Window.CancelSearchTip;
-        playButton.IsEnabled = nativeEditable && snapshot?.IsDemoPlay == true;
+        playButton.IsEnabled = CanRun(GameCommand.Demo) && snapshot?.IsDemoPlay == true;
         undoButton.IsEnabled = dataEditable && undoHistory.Count > 0;
         undoButton.ToolTip = undoHistory.Count == 0 ? L.Undo.NothingTip
             : L.Undo.LastTip(undoHistory.Count, undoHistory[^1].Summary.Replace(", ", "\n"));
@@ -410,12 +412,10 @@ internal sealed partial class EditorWindow : W.Window
         forceEditor.FillsEnabled = dataEditable;
         forceEditor.SetFillAvailability(dataEditable && FieldWriteBlock([OfficerFields.Loyalty]) is null,
             dataEditable && FieldWriteBlock(UnitFields.All) is null);
-        cityEditor.NativeActionsEnabled = nativeEditable;
-        forceEditor.SurrenderEnabled = nativeEditable;
-        batchSurrenderButton.IsEnabled = nativeEditable;
-        batchRevivalButton.IsEnabled = nativeEditable;
-        officerEditor.RevivalEnabled = nativeEditable;
-        officerEditor.StatusChangeEnabled = nativeEditable;
+        cityEditor.SetNativeActions(CanRun(GameCommand.GiveBase), CanRun(GameCommand.Independence));
+        forceEditor.SurrenderEnabled = batchSurrenderButton.IsEnabled = CanRun(GameCommand.Surrender);
+        officerEditor.RevivalEnabled = batchRevivalButton.IsEnabled = CanRun(GameCommand.Revival);
+        officerEditor.StatusChangeEnabled = CanRun(GameCommand.Captivity) || CanRun(GameCommand.Transfer);
         unlockButton.IsEnabled = dataEditable && snapshot?.Play is not null &&
             FieldWriteBlock([PlayRecordFields.Unlocks1, PlayRecordFields.Unlocks2]) is null;
     }

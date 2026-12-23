@@ -31,7 +31,7 @@ internal static partial class GameMemory
         OfficerRecord officer, Transfer kind, int home, EditPlan plan)
     {
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
-        if (!GameCommandProfile.Supports(identity, 0x240CB0)) throw new InvalidOperationException(L.Calls.WhyUnverified);
+        if (!GameCommandProfile.Supports(identity, GameCommand.Transfer)) throw new InvalidOperationException(L.Calls.WhyUnverified);
         if (ReadPace(identity, layout) != GamePace.Paused)
             throw new InvalidOperationException(L.Transfers.PauseRequired);
         IntPtr handle = OpenProcess(ProcessQueryInformation | ProcessVmRead, false, identity.ProcessId);
@@ -281,7 +281,7 @@ internal static partial class GameMemory
     {
         // Repeat the read-only route check after confirmation, immediately before arming the native frame.
         PreparedTransfer prepared = PrepareTransfer(identity, layout, data, officer, kind, home, plan);
-        IntPtr handle = OpenCommandWrite(identity, 0x240CB0);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.Transfer);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {

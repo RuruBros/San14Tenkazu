@@ -129,7 +129,7 @@ public sealed class OfficerStatusChangeTests
         memory.Set(raw + 0x6CAF0 + (ulong)county.Index * 8, BitConverter.GetBytes(county.Address)); memory.Set(county.Address, county.Data);
         byte[] center = new byte[0x20]; center[0x14] = 2;
         memory.Set(raw + 0xE270 + (ulong)county.CenterTile * 8, BitConverter.GetBytes(centerAddress)); memory.Set(centerAddress, center);
-        var identity = new GameIdentity(0, DateTime.UnixEpoch, exe, "fixture", true, TestGame.Classes);
+        var identity = new GameIdentity(0, DateTime.UnixEpoch, exe, GameBuildFacts.ExeSha256, true, TestGame.Classes);
         var layout = new GameLayout(new(0, 0, 0, raw + 0xE270, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
             0, 0, 0, 0, 0, 0, 0, 0, [], [], 0, 0, state);
         var prepared = GameMemory.PrepareCaptivity(memory, identity, layout, data, new(12, 2));

@@ -53,14 +53,16 @@ internal static class GameSessionReader
         0x56FE90, RootVtable, MotorVtable, TitleVtable, GameVtable);
     internal static byte[] GetterCode => Original.GetterCode;
 
+    internal static bool MatchesCode(Func<ulong, int, byte[]> read, ulong module, GameSessionLayout layout) =>
+        read(checked(module + layout.Getter), layout.GetterCode.Length).AsSpan().SequenceEqual(layout.GetterCode) &&
+        read(checked(module + layout.Contains), ContainsCode.Length).AsSpan().SequenceEqual(ContainsCode);
+
     internal static GameSessionObservation Read(Func<ulong, int, byte[]> read, ulong module, GameSessionLayout? layout = null)
     {
         layout ??= Original;
         try
         {
-            byte[] getterCode = layout.GetterCode;
-            if (!read(module + layout.Getter, getterCode.Length).AsSpan().SequenceEqual(getterCode)
-                || !read(module + layout.Contains, ContainsCode.Length).AsSpan().SequenceEqual(ContainsCode))
+            if (!MatchesCode(read, module, layout))
                 return new(GameSessionPhase.Unknown, 0, 0, [], "State manager code guard mismatch");
             // Never combine a header from one state with objects from another. A race waits
             // for the next poll; it does not reuse the last successful Playing result.

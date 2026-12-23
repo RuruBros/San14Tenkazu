@@ -1,6 +1,6 @@
 <Project>
   <Target Name="ValidateGameBuildProfile" BeforeTargets="BeforeCompile" Condition="'$(MSBuildProjectName)' == 'San14Tenkazu.Core'">
-    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)BuildProfiles\Validate.ps1&quot;" />
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)BuildProfiles\BuildNative.ps1&quot; -VerifyOnly" />
   </Target>
   <Target Name="ValidateDeveloperPackage" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(LocalDeveloperPackage)' == 'true' and ('$(DeveloperPackageBuild)' != 'true' or '$(GITHUB_ACTIONS)' == 'true' or '$(PublicRelease)' == 'true')"

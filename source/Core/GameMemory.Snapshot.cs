@@ -69,9 +69,13 @@ internal static partial class GameMemory
         {
             var readOnly = identity.DataProfile;
             var runtimeProfile = RuntimeRuleBuildProfile.Find(identity);
-            var rules = identity.Verified || runtimeProfile is not null
-                ? RuntimeRulePatches.DetectFull((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, runtimeProfile)
-                : readOnly is not null ? null : RuntimeRuleSettings.Original;
+            RuntimeRuleSettings? rules = null;
+            if (RuntimeRuleBuildProfile.Supports(identity))
+            {
+                try { rules = RuntimeRulePatches.DetectFull((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, runtimeProfile); }
+                catch (System.ComponentModel.Win32Exception) { /* No runtime evidence. The session is rechecked below. */ }
+            }
+            else if (!identity.Verified && readOnly is null) rules = RuntimeRuleSettings.Original;
             bool originalAbilityTable = readOnly?.AbilityTable is { } table &&
                 ReadOriginalAbilityTable((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, table, runtimeProfile, rules);
             return (rules, originalAbilityTable);
@@ -232,10 +236,12 @@ internal static partial class GameMemory
         {
             var readOnly = identity.DataProfile;
             if (!identity.Verified && readOnly?.MilitaryCapsRva is not > 0) return null;
-            if (readOnly is not null) ProfiledEdits.RequireCode(readOnly, [CorpsFields.MilitaryPoints],
-                guard => ReadBytes(handle, identity.ModuleBase + guard.Rva, guard.Length));
+            if (readOnly is not null && !ProfiledEdits.HasCode(readOnly, [CorpsFields.MilitaryPoints],
+                guard => ReadBytes(handle, identity.ModuleBase + guard.Rva, guard.Length))) return null;
             ulong capsAt = identity.ModuleBase + (readOnly?.MilitaryCapsRva ?? MilitaryPointCaps.Rva);
-            var caps = new MilitaryPointCaps(capsAt, ReadBytes(handle, capsAt, MilitaryPointCaps.Size));
+            byte[] bytes = new byte[MilitaryPointCaps.Size];
+            if (!TryRead(handle, capsAt, bytes)) return null;
+            var caps = new MilitaryPointCaps(capsAt, bytes);
             return caps.Valid ? caps : null;
         }
 

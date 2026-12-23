@@ -5,6 +5,8 @@
 #include <array>
 #include <stdexcept>
 #include <thread>
+#include <stop_token>
+#include <system_error>
 namespace {
 void require(bool value,const char* text){if(!value)throw std::runtime_error(text);std::cout<<"PASS "<<text<<'\n';}
 uint32_t date(unsigned day){return 192|(7u<<16)|(day<<24);}
@@ -151,17 +153,58 @@ bool finishesInOwnProcess(const wchar_t* mode){
     if(WaitForSingleObject(process.value,15000)!=WAIT_OBJECT_0){TerminateProcess(process.value,9);return false;}
     return GetExitCodeProcess(process.value,&exit)&&exit==0;
 }
+// A fast set of changes can finish before slower producers have supplied the workload.
+// Count joined threads inside the change window, excluding warmup and shutdown.
+void endingThreadChecks(){
+    constexpr unsigned minimumPairs=8, warmupThreads=20, threadThreshold=100;
+    constexpr ULONGLONG timeoutMs=10000;
+    std::atomic<unsigned> started{0},joined{0};
+    std::atomic<int> workerError{0};
+    std::vector<std::jthread> makers;
+    for(unsigned n=0;n<4;n++)makers.emplace_back([&](std::stop_token stop){
+        try {
+            while(!stop.stop_requested()){
+                std::thread([&]{++started;}).join();
+                ++joined;
+            }
+        } catch(const std::system_error& error) {
+            workerError=error.code().value();
+        }
+    });
+
+    const auto begin=GetTickCount64();
+    while(started<warmupThreads&&!workerError&&GetTickCount64()-begin<timeoutMs)Sleep(1);
+    // Subtract all starts, including warmup threads whose joins are still pending.
+    const unsigned baseline=started.load();
+    unsigned pairs=0,completed=0;
+    LONG result=NO_ERROR;
+    const char* phase="warmup";
+    while(baseline>=warmupThreads&&!workerError&&GetTickCount64()-begin<timeoutMs){
+        phase="attach";
+        result=transaction(true);
+        if(result)break;
+        phase="detach";
+        result=transaction(false);
+        if(result)break;
+        ++pairs;
+        const unsigned finished=joined.load();
+        completed=finished>baseline?finished-baseline:0;
+        phase="workload";
+        if(pairs>=minimumPairs&&completed>threadThreshold)break;
+    }
+    const auto elapsed=GetTickCount64()-begin;
+    for(auto& maker:makers)maker.request_stop();
+    for(auto& maker:makers)maker.join();
+
+    const bool enough=pairs>=minimumPairs&&completed>threadThreshold;
+    std::cout<<"Thread churn: phase="<<phase<<" result="<<result<<" workerError="<<workerError.load()
+        <<" warmup="<<baseline<<" pairs="<<pairs<<" completed="<<completed<<" elapsedMs="<<elapsed<<std::endl;
+    require(result==NO_ERROR&&!workerError&&enough,"code changes succeed while other threads keep ending");
+}
 void transactionChecks(){
     require(finishesInOwnProcess(L"heap-contention"),"code changes complete while suspended threads were using the process heap");
     originalSpeed=target;originalOther=otherTarget;
-    {   // Threads that end around the snapshot are skipped or retried, never reported as a failed change.
-        std::atomic<bool> stop{false};std::atomic<unsigned> started{0};
-        std::vector<std::thread> makers;for(unsigned n=0;n<4;n++)makers.emplace_back([&]{while(!stop){std::thread([&]{++started;}).join();}});
-        while(started<20)Sleep(1);
-        LONG failed=NO_ERROR;for(unsigned n=0;n<8&&!failed;n++){failed=transaction(true);if(!failed)failed=transaction(false);}
-        stop=true;for(auto& maker:makers)maker.join();
-        require(!failed&&started>100,"code changes succeed while other threads keep ending");
-    }
+    endingThreadChecks();
     {   // The two bridges change code from separate workers of one process.
         std::atomic<LONG> failed{NO_ERROR};
         std::thread other([&]{for(unsigned n=0;n<8&&!failed;n++){if(auto error=otherTransaction(true))failed=error;else if(auto undo=otherTransaction(false))failed=undo;}});
@@ -251,13 +294,17 @@ void noticePageChecks(){
 }
 void dispatchChecks(){
     Fixture f;auto slot=reinterpret_cast<void**>(f.module+gamebuild::Engine::UpdateSlotRva);auto original=reinterpret_cast<Update>(f.module+gamebuild::Engine::UpdateRva);
-    originalUpdate=original;f.s->slotHooked=true;current.store(f.s);uint64_t request[]{f.module,0x12345678};*slot=reinterpret_cast<void*>(request[1]);
+    originalUpdate=original;f.s->slotHooked=true;current.store(f.s);
+    // The slot compares identities only. Both tokens stay alive throughout the ownership checks.
+    unsigned char owner{},foreignOwner{};
+    uint64_t request[]{f.module,reinterpret_cast<uintptr_t>(&owner)};
+    *slot=&owner;
     require(EnvironmentRestoreDispatch(request)==NO_ERROR&&*slot==reinterpret_cast<void*>(EnvironmentFrame),"active one-shot restores admitted environment dispatch");
-    f.s->admission=false;*slot=reinterpret_cast<void*>(request[1]);
+    f.s->admission=false;*slot=&owner;
     require(EnvironmentRestoreDispatch(request)==NO_ERROR&&*slot==reinterpret_cast<void*>(original),"retired one-shot restores original instead of reviving environment dispatch");
     require(EnvironmentRestoreDispatch(request)==NO_ERROR&&*slot==reinterpret_cast<void*>(original),"concurrent original restoration remains accepted");
-    *slot=reinterpret_cast<void*>(0x87654321);
-    require(EnvironmentRestoreDispatch(request)==ERROR_INVALID_STATE&&*slot==reinterpret_cast<void*>(0x87654321),"foreign dispatch ownership is rejected without overwriting it");
+    *slot=&foreignOwner;
+    require(EnvironmentRestoreDispatch(request)==ERROR_INVALID_STATE&&*slot==&foreignOwner,"foreign dispatch ownership is rejected without overwriting it");
     current.store(nullptr);originalUpdate=nullptr;
 }
 void presentationChecks(){

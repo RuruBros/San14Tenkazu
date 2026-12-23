@@ -78,6 +78,45 @@ public sealed class GameSessionTests
         Assert.Equal(GameSessionPhase.Unknown, GameSessionReader.Read(capture.Read, capture.Module, profile.Session).Phase);
     }
 
+    [Theory]
+    [InlineData("GameSessionTitle.json", false, false)]
+    [InlineData("GameSessionPlaying.json", false, true)]
+    [InlineData("GameSession20261105-title.json", true, false)]
+    [InlineData("GameSession20261105-playing.json", true, true)]
+    public void UnregisteredReaderKeepsSessionChecksAndCannotWrite(string file, bool november, bool playing)
+    {
+        var capture = new Capture(file);
+        ulong b = capture.Module;
+        bool Matches(GameSessionLayout layout) => GameSessionReader.MatchesCode(
+            (at, size) => capture.Memory.ContainsKey(at) ? capture.Read(at, size) : [], b, layout);
+        var raw = new GameIdentity(-1, DateTime.UnixEpoch, b, new string('D', 64), false, TestGame.Classes);
+        Assert.Null((raw with { Classes = TestGame.Classes with { City = 0 } }).BindReadLayout(Matches).DataProfile);
+        Assert.Null(raw.BindReadLayout(_ => true).DataProfile);
+        Assert.Null(raw.BindReadLayout(_ => false).DataProfile);
+        var id = raw.BindReadLayout(Matches);
+        Assert.True(id.ReadOnly);
+        Assert.Null(id.Edition);
+        Assert.Null(GameBuildProfiles.FindNative(id));
+        Assert.False(RuntimeRuleBuildProfile.Supports(id));
+        Assert.Null(GameCommandProfile.Find(id));
+        Assert.Equal(new[] { GameFeature.BasicRead }, GameCapabilities.Inspect(id).Where(c => c.CanAttempt).Select(c => c.Feature));
+        var profile = Assert.IsType<GameDataProfile>(id.DataProfile);
+        Assert.Empty(profile.Fields);
+        Assert.Equal(november ? 0x2780F60UL : 0x277DF18UL, profile.WorldPointerRva);
+        Assert.Throws<InvalidDataException>(() => GameCapabilities.Require(id, GameFeature.DataWrite));
+        Assert.NotNull(ProfiledEdits.Block(profile, [CityFields.Gold]));
+        GameSessionObservation Observe() => GameSessionReader.Read(capture.Read, b, id.SessionLayout);
+        var monitor = new AutomaticGameSettings(new(() => id, _ => true, _ => throw new InvalidOperationException(),
+            _ => true, (_, _, _) => throw new InvalidOperationException(), _ => Observe()));
+        AutomaticGamePhase Poll() => monitor.Poll(_ => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException(), (_, _) => false, default).Phase;
+        Assert.Equal(playing, Observe().IsPlaying);
+        Assert.Equal(playing ? AutomaticGamePhase.Connect : AutomaticGamePhase.SessionWaiting, Poll());
+        capture.Memory[b + profile.Session.Getter][0] ^= 1;
+        Assert.Equal(GameSessionPhase.Unknown, Observe().Phase);
+        Assert.Equal(AutomaticGamePhase.SessionWaiting, Poll());
+    }
+
     [Fact]
     public void TitleWithZeroPlayerAndNoDemoFlagIsNotAuto()
     {

@@ -42,7 +42,8 @@ struct NoticeSoundTicket {
     uint32_t id=0,handle=0,status=0;int channel=-1;
     uint64_t audio=0,carrier=0,engine=0,deadline=0;
     bool attempted=false,missing=false,owned=false;
-    void begin(uint64_t module,uint32_t kind){
+    // Only the live audio backend needs the game module address.
+    void begin([[maybe_unused]] uint64_t module,uint32_t kind){
         *this={};id=NoticeSoundSources[kind].id;
 #ifdef ENVIRONMENT_FIXTURE
         audio=fixtureNoticeAudioAvailable?1:0;
@@ -67,7 +68,7 @@ struct NoticeSoundTicket {
 #endif
         status=owned?1:6;deadline=noticeSoundClock()+6000;
     }
-    void poll(uint64_t module,bool stop){
+    void poll([[maybe_unused]] uint64_t module,bool stop){
         if(!owned)return;
 #ifdef ENVIRONMENT_FIXTURE
         bool same=fixtureNoticeAudioAvailable&&fixtureNoticeSoundId==id&&fixtureNoticeSoundHandle==handle;

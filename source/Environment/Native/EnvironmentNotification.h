@@ -53,7 +53,9 @@ inline bool noticeCode(uint64_t module){
         &&!std::memcmp(reinterpret_cast<void*>(module+NoticeAnimationRva),NoticeAnimationCode,sizeof(NoticeAnimationCode))
         &&!std::memcmp(reinterpret_cast<void*>(module+NoticeSoundRva),NoticeSoundCode,sizeof(NoticeSoundCode))&&noticeSoundCode(module);
 }
-inline uint64_t noticeLayout(uint64_t module){
+// The fixture substitutes stored state for live module, layout and readiness lookups.
+// Keep the same signatures so both builds exercise the same callers.
+inline uint64_t noticeLayout([[maybe_unused]] uint64_t module){
 #ifdef ENVIRONMENT_FIXTURE
     return fixtureNoticeOwnership?43:0;
 #else
@@ -65,7 +67,7 @@ inline uint64_t noticeLayout(uint64_t module){
     return 0;
 #endif
 }
-inline bool noticeAnimation(uint64_t module,uint64_t layout){
+inline bool noticeAnimation([[maybe_unused]] uint64_t module,[[maybe_unused]] uint64_t layout){
 #ifdef ENVIRONMENT_FIXTURE
     return fixtureNoticeAnimation;
 #else
@@ -91,7 +93,7 @@ bool noticeReadyRead(uint64_t module,Read64 r64,Read32 r32,Layout getLayout,Anim
     auto anim=animation(layout);if(!check(10,!anim,anim))return false;
     return check(11,top==module+GameStateClassRva||top==module+StrategyStateClassRva||top==module+UserStrategyStateClassRva,top);
 }
-inline bool noticeReady(uint64_t module,notice_trace::Store* trace=nullptr,uint32_t base=notice_trace::ReadyFirst){
+inline bool noticeReady([[maybe_unused]] uint64_t module,notice_trace::Store* trace=nullptr,[[maybe_unused]] uint32_t base=notice_trace::ReadyFirst){
 #ifdef ENVIRONMENT_FIXTURE
     return noticeGate(trace,notice_trace::ReadyFixture,fixtureNoticeReady,fixtureNoticeReady);
 #else
@@ -134,7 +136,7 @@ struct NoticePresentation {
     notice_trace::Store* trace=nullptr;
     uint64_t state=0,layout=0;uint32_t kind=0,lastReceipt=0;bool shown=false,closing=false,diagnostic=false;
     NoticeSoundTicket sound;
-    void traceEvent(uint64_t module,uint32_t phase,uint32_t reason=0,bool active=false,bool pending=false){
+    void traceEvent([[maybe_unused]] uint64_t module,uint32_t phase,uint32_t reason=0,bool active=false,bool pending=false){
         if(!trace||!trace->enabled)return;notice_trace::State value;
         value.phase=phase;value.reason=reason;value.state=state;value.layout=layout;value.visual=visual();
         value.shown=shown;value.closing=closing;value.active=active;value.pending=pending;value.soundOwned=sound.owned;
@@ -161,7 +163,7 @@ struct NoticePresentation {
         uint64_t queued=0;if(!queueNotice(module,text,&queued,sink)){if(sink)sink->stop(notice_trace::QueueFailure);traceEvent(module,notice_trace::QueueAfter,ERROR_INVALID_STATE);return false;}
         state=queued;layout=queued?target:0;kind=value;diagnostic=test;lastReceipt=0;sound={};traceEvent(module,notice_trace::QueueAfter);return true;
     }
-    bool listed(uint64_t module,bool pending)const{
+    bool listed([[maybe_unused]] uint64_t module,bool pending)const{
 #ifdef ENVIRONMENT_FIXTURE
         return pending?fixtureNoticePending:fixtureNoticeActive;
 #else

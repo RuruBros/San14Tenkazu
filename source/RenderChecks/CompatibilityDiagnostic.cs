@@ -19,6 +19,30 @@ internal static partial class RenderChecks
         var stable=CompatibilityDiagnostic.Read(()=>sample,()=>true,CancellationToken.None);
         Require(stable.Consistent&&stable.Capabilities.Single(c=>c.Feature==GameFeature.BasicRead).State==CapabilityState.Passed,"Stable base read must be recorded");
         Require(stable.Capabilities.Single(c=>c.Feature==GameFeature.Seasons).State==CapabilityState.Eligible,"Read-only capture cannot certify native execution");
+        var november = GameBuildProfiles.NovemberNative;
+        var updated = sample with
+        {
+            Identity = identity with { Verified = false, ExeHash = november.ExeSha256 },
+            Engine = november.SeasonTargets.Concat(november.EnvironmentTargets).Distinct()
+                .Select(t => new CompatibilityEngineRead(t.Rva,t.Size,t.Hash,t.Hash,"fixture",0x1000,0x20,true,true)).ToArray()
+        };
+        foreach (var version in new[] { sample, updated })
+        {
+            var report = CompatibilityDiagnostic.Read(() => version, () => true, CancellationToken.None);
+            foreach (var feature in new[] { GameFeature.Environment, GameFeature.Seasons })
+            {
+                var capability = report.Capabilities.Single(c => c.Feature == feature);
+                Require(capability.State == CapabilityState.Eligible &&
+                    capability.Evidence.Single(e => e.Stage == "engine-code").Passed &&
+                    capability.Evidence.Single(e => e.Stage == "engine-protection").Passed,
+                    $"Profile-specific read guards failed: {feature}");
+            }
+            var other = version == sample ? updated : sample;
+            var wrong = CompatibilityDiagnostic.Read(() => version with { Engine = other.Engine }, () => true, CancellationToken.None);
+            Require(wrong.Capabilities.Where(c => c.Feature is GameFeature.Environment or GameFeature.Seasons)
+                .All(c => c.State == CapabilityState.Blocked) && wrong.Consistent, "Cross-build evidence must be rejected");
+        }
+        Console.WriteLine("Compatibility evidence: both native profiles eligible, swapped guards blocked, no native sessions");
         int rejected=0;
         foreach(var changed in new[]{sample with{Identity=identity with{ProcessId=2}},sample with{Layout=layout with{State=0x2000}},sample with{SnapshotSha256="changed"},
             sample with{CatalogSha256="changed"},sample with{Date="203/3/3"},sample with{Hour=2},sample with{Pace=GamePace.Running},sample with{GrowthKnown=false},

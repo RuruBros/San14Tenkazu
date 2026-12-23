@@ -205,14 +205,11 @@ internal sealed class CityEditorCard : EditorCard
         set => officers.FillsEnabled = value;
     }
 
-    internal bool NativeActionsEnabled
+    internal void SetNativeActions(bool canGive, bool canDeclareIndependence)
     {
-        set
-        {
-            actionsEnabled = value;
-            give.IsEnabled = value;
-            independence.IsEnabled = value && independenceBlock is null;
-        }
+        actionsEnabled = canDeclareIndependence;
+        give.IsEnabled = canGive;
+        independence.IsEnabled = canDeclareIndependence && independenceBlock is null;
     }
 
     private void ShowIndependence(View view)

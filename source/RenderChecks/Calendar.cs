@@ -94,7 +94,7 @@ internal static partial class RenderChecks
             var button = (PlateButton)typeof(EditorWindow).GetField("calendarButton", Hidden)!.GetValue(editor)!;
             void Update(bool connected = true) => typeof(EditorWindow).GetMethod("UpdateCalendarControls", Hidden)!.Invoke(editor, [connected]);
             Record("disconnected-toolbar-date-disabled", !button.IsEnabled);
-            GameIdentity game = new(1, DateTime.UnixEpoch, 1, "fixture", true, San14Tenkazu.Tests.TestGame.Classes);
+            GameIdentity game = new(1, DateTime.UnixEpoch, 1, GameBuildFacts.ExeSha256, true, San14Tenkazu.Tests.TestGame.Classes);
             var tables = new GameTables(0, 0, 0, 0, 0, 0, 0, 0, 0x100, 0, 0, 0, 0, 0, 0, 0, 0, 0);
             var layout = new GameLayout(tables, 0, 0, 0, 0, 0, 0, 0, 0, [], [], 0, 0, 0x1000);
             Set("game", game); Set("layout", layout); Set("snapshot", new GameSnapshot { Date = (197, 10, 11), Hour = 14,

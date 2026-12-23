@@ -4,7 +4,7 @@ internal static partial class GameMemory
 {
     private const ulong NewForceForEditRva = 0x3BF120, NewForceEventRva = 0x39FD00, NewForceBodyRva = 0x2D7C80;
     private const ulong NewForceEventSlotRva = 0x13BAEF8;
-    internal static bool SupportsIndependence(GameIdentity identity) => GameCommandProfile.Supports(identity, NewForceForEditRva);
+    internal static bool SupportsIndependence(GameIdentity identity) => GameCommandProfile.Supports(identity, GameCommand.Independence);
     private static readonly byte[] NewForceForEditStart = Convert.FromHexString(
         "48895C2410564883EC204C8B02488BF2488B0DE1ED3B024963400C3D701700007F0A488B9CC158010000EB07488B99503A07004963401048897C243083F8337F0A488BBC");
     private static readonly byte[] NewForceEventStart = Convert.FromHexString(
@@ -27,7 +27,7 @@ internal static partial class GameMemory
         if (ReadPace(identity, layout) != GamePace.Paused) throw new InvalidOperationException(L.Independence.PauseFirst);
         GameSnapshot before = ReadSnapshot(identity, layout);
         if (CityIndependence.Prepare(before, request.City) != request) throw new InvalidOperationException(L.Independence.Changed);
-        IntPtr handle = OpenCommandWrite(identity, NewForceForEditRva);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.Independence);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {

@@ -10,7 +10,16 @@ namespace San14Tenkazu;
 // was checked against) and the vtables of its record types, found in that exe.
 internal readonly record struct GameIdentity(int ProcessId, DateTime StartTimeUtc, ulong ModuleBase, string ExeHash, bool Verified, GameClasses Classes)
 {
-    internal GameDataProfile? DataProfile => GameBuildProfiles.FindData(ExeHash);
+    internal GameEdition? Edition => GameBuildProfiles.Registered(ExeHash) is { } edition &&
+        Verified == (edition.Data is null) ? edition : null;
+    internal GameModules? Modules => Edition is { } edition ? GameModules.For(edition.Native) : null;
+    private GameDataProfile? CompatibleReader { get; init; }
+    internal GameDataProfile? DataProfile => Edition?.Data ??
+        (CompatibleReader?.ExeSha256 == ExeHash && !Verified ? CompatibleReader : null);
+    internal GameSessionLayout? SessionLayout => Edition?.Session ?? DataProfile?.Session;
+    internal bool ReadOnly => !Verified && DataProfile is { Fields.IsEmpty: true };
+    internal GameIdentity BindReadLayout(Func<GameSessionLayout, bool> matches) =>
+        this with { CompatibleReader = GameDataLayout.MatchReadOnly(this, matches) };
 }
 
 // Where each table of pointers to the game's records lies (addresses in the game). They are all listed in one
@@ -423,8 +432,7 @@ internal static partial class GameMemory
     private const string ProcessName = GameBuildFacts.ProcessName;
     private const string VerifiedExeHash = GameBuildFacts.ExeSha256;
 
-    // A test switch: SAN14TENKAZU_UNVERIFIED=1 treats the verified build as an unknown one (tables found by class,
-    // read-only until the self-checks pass and writing is allowed), to try that path without another build.
+    // Disabling original verification does not grant a compatible read or write profile.
     private static readonly bool TreatAsUnverified = Environment.GetEnvironmentVariable("SAN14TENKAZU_UNVERIFIED") == "1";
 
     // Game base object of the verified build: [exe + BasePointerRva] + BaseAdjust, and the offsets of its tables.
@@ -492,12 +500,6 @@ internal static partial class GameMemory
     private static readonly NameTable FormationTable = new(t => t.Formation, 21, c => c.Formation, 0x80, 5,
         Describe: record => L.Terms.Mobility(record[FormationMobilityOffset]));
 
-    // The common basic table layout, from a build-specific world pointer.
-    private static GameTables ProfiledTables(ulong baseObject) => new(
-        baseObject + CityTable, baseObject + ForceTable, baseObject + CorpsTable, baseObject + TileTable, baseObject + CountyTable,
-        baseObject + BuildingTable, baseObject + OfficerTable, baseObject + UnitTable, baseObject + StatePointer, baseObject + CountryTable,
-        baseObject + ItemTable, baseObject + PersonalityTableOffset, baseObject + TacticTableOffset, baseObject + PolicyTableOffset,
-        baseObject + IdeologyTableOffset, baseObject + OfficeTableOffset, baseObject + RankTableOffset, baseObject + FormationTableOffset);
     private const int TableNameOffset = GameBuildFacts.Memory.TableNameOffset;
     internal const int CityCount = GameBuildFacts.Memory.CityCount;
 
@@ -512,7 +514,7 @@ internal static partial class GameMemory
 
     private static IntPtr OpenGameWrite(uint access, GameIdentity identity)
     {
-        if (identity.DataProfile is not null) throw new InvalidOperationException(L.Compatibility.Unavailable);
+        if (identity.Edition is not { Data: null }) throw new InvalidOperationException(L.Compatibility.Unavailable);
         return OpenProcess(access, false, identity.ProcessId);
     }
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -540,7 +542,19 @@ internal static partial class GameMemory
             string hash = Convert.ToHexString(SHA256.HashData(exe));
             bool verified = GameBuildProfiles.Find(hash) is not null && !TreatAsUnverified;
             ulong moduleBase = (ulong)module.BaseAddress.ToInt64();
-            return new GameIdentity(game.Id, game.StartTime.ToUniversalTime(), moduleBase, hash, verified, GameClasses.Find(exe, moduleBase, requireAll: verified));
+            var identity = new GameIdentity(game.Id, game.StartTime.ToUniversalTime(), moduleBase, hash, verified,
+                GameClasses.Find(exe, moduleBase, requireAll: verified));
+            if (GameBuildProfiles.Registered(hash) != null || !IsSameGame(identity)) return identity;
+            IntPtr handle = OpenRead(identity.ProcessId);
+            try
+            {
+                return identity.BindReadLayout(layout => GameSessionReader.MatchesCode((address, size) =>
+                {
+                    var bytes = new byte[size];
+                    return TryRead(handle, address, bytes) ? bytes : [];
+                }, moduleBase, layout));
+            }
+            finally { CloseHandle(handle); }
         }
         finally
         {
@@ -618,7 +632,7 @@ internal static partial class GameMemory
             if (identity.Verified && TryRead(handle, identity.ModuleBase + BasePointerRva, pointer))
             {
                 ulong candidate = BitConverter.ToUInt64(pointer);
-                if (candidate != 0 && TryBuildLayout(handle, identity, ProfiledTables(candidate + BaseAdjust)) is { } quick) return quick;
+                if (candidate != 0 && TryBuildLayout(handle, identity, GameBuildProfiles.Current.Layout.Tables(candidate)) is { } quick) return quick;
             }
             if (!identity.Verified)
                 foreach (BasePointer path in known ?? [])
@@ -630,7 +644,7 @@ internal static partial class GameMemory
             progress?.Invoke(identity.Verified ? L.Connection.SearchAfterQuick
                 : L.Connection.SearchUnverified);
             ulong table = ScanCityTable(handle, identity, progress, cancellationToken);
-            GameTables tables = identity.Verified ? ProfiledTables(table - CityTable) : DiscoverTables(handle, identity, table);
+            GameTables tables = identity.Verified ? GameBuildProfiles.Current.Layout.Tables(checked(table - CityTable - BaseAdjust)) : DiscoverTables(handle, identity, table);
             GameLayout layout = TryBuildLayout(handle, identity, tables)
                 ?? throw new InvalidOperationException(L.Errors.DataNotFound);
             return identity.Verified ? layout : layout with { Pointers = StaticPointers(handle, identity, table) };
@@ -839,7 +853,9 @@ internal static partial class GameMemory
             if (readOnly is not null) RequireSnapshotRoot(handle, identity, layout, readOnly, session!);
             using var buffers = new SnapshotReadBuffers();
             var reader = new SnapshotReader(handle, identity, layout, buffers);
-            return reader.Read(before, session);
+            var data = reader.Read(before, session);
+            if (identity.ReadOnly) GameChecks.RequireReadableWorld(data);
+            return data;
         }
         finally { CloseHandle(handle); }
     }
@@ -857,8 +873,8 @@ internal static partial class GameMemory
         if (profile is not null)
         {
             if (profile.PlayRecordRva == 0) return null;
-            ProfiledEdits.RequireCode(profile, [PlayRecordFields.Unlocks1, PlayRecordFields.Unlocks2, PlayRecordFields.Changed],
-                guard => ReadBytes(handle, identity.ModuleBase + guard.Rva, guard.Length));
+            if (!ProfiledEdits.HasCode(profile, [PlayRecordFields.Unlocks1, PlayRecordFields.Unlocks2, PlayRecordFields.Changed],
+                guard => ReadBytes(handle, identity.ModuleBase + guard.Rva, guard.Length))) return null;
         }
         ulong address = profile is not null ? identity.ModuleBase + profile.PlayRecordRva
             : identity.Verified ? identity.ModuleBase + PlayRecordRva : FindPlayRecord(handle, identity);
@@ -976,6 +992,8 @@ internal static partial class GameMemory
     internal static WriteResult Apply(GameIdentity identity, IReadOnlyList<RecordEdit> edits, RuntimeRulePreferenceFile? preferences = null,
         GameLayout? expectedLayout = null)
     {
+        if (edits.Any(e => e.Kind == RecordKind.Item) && !GameCommandProfile.Supports(identity, GameCommand.OwnedItems))
+            throw new InvalidOperationException(L.Calls.WhyUnverified);
         if (identity.DataProfile is { } profile)
         {
             if (edits.Count > 0 && edits.All(edit => edit.Kind is RecordKind.AiNode or RecordKind.AiArgs))
@@ -1139,7 +1157,7 @@ internal static partial class GameMemory
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         if (layout.State == 0) throw new InvalidOperationException(L.Errors.NoStateForPlayer);
         if (force is < 1 or > MaxPlayerForce) throw new ArgumentOutOfRangeException(nameof(force));
-        IntPtr handle = OpenCommandWrite(identity, DemoSwitchRva);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.Demo);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {
@@ -1457,7 +1475,7 @@ internal static partial class GameMemory
         return (protection & 0xFF) is 0x02 or 0x04 or 0x08 or 0x20 or 0x40 or 0x80;
     }
 
-    private static void RequireOfficerCommand(GameIdentity identity, GameLayout layout, ulong command)
+    private static void RequireOfficerCommand(GameIdentity identity, GameLayout layout, GameCommand command)
     {
         if (!GameCommandProfile.Supports(identity, command)) throw new InvalidOperationException(L.Calls.WhyUnverified);
         if (!IsSameGame(identity) || !layout.SameStorage(ReadCurrentLayout(identity)))
@@ -1465,7 +1483,7 @@ internal static partial class GameMemory
         if (ReadPace(identity, layout) != GamePace.Paused) throw new InvalidOperationException(L.Transfers.PauseRequired);
     }
 
-    private static T ReadOfficerCommand<T>(GameIdentity identity, GameLayout layout, ulong command, Func<IRecordMemory, T> read)
+    private static T ReadOfficerCommand<T>(GameIdentity identity, GameLayout layout, GameCommand command, Func<IRecordMemory, T> read)
     {
         RequireOfficerCommand(identity, layout, command);
         IntPtr handle = OpenRead(identity.ProcessId);

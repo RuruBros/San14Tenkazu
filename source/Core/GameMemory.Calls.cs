@@ -78,12 +78,12 @@ internal static partial class GameMemory
     private sealed record FrameCall(ulong Function, byte[] Start, ulong Rcx, ulong Rdx, byte[] Args, bool NeedsPlayer,
         ulong[]? More = null, FrameFollowup[]? After = null, FrameStore[]? Stores = null, byte[]? Body = null);
 
-    private static IntPtr OpenCommandWrite(GameIdentity identity, ulong legacyRva)
+    private static IntPtr OpenCommandWrite(GameIdentity identity, GameCommand command)
     {
         const uint access = ProcessQueryInformation | ProcessVmRead | ProcessVmWrite | ProcessVmOperation;
-        if (identity.DataProfile is null) return OpenGameWrite(access, identity);
-        if (!GameCommandProfile.Supports(identity, legacyRva))
+        if (!GameCommandProfile.Supports(identity, command))
             throw new InvalidOperationException(L.Calls.WhyUnverified);
+        if (identity.DataProfile is null) return OpenGameWrite(access, identity);
         RequirePlayingSession(identity);
         return OpenProcess(access | 0x0002, false, identity.ProcessId);
     }
@@ -270,7 +270,7 @@ internal static partial class GameMemory
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         if (from == to || from is < 1 or > MaxPlayerForce || to is < 1 or > MaxPlayerForce) throw new ArgumentOutOfRangeException(nameof(from));
         if (ReadPace(identity, layout) != GamePace.Paused) throw new InvalidOperationException(L.Surrender.PauseFirst);
-        IntPtr handle = OpenCommandWrite(identity, SurrenderRva);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.Surrender);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {
@@ -311,7 +311,7 @@ internal static partial class GameMemory
         if (!city && baseId is < GateFirst or > GateLast) throw new ArgumentOutOfRangeException(nameof(baseId));
         if (GameCommandProfile.Find(identity) is not null && !layout.SameStorage(ReadCurrentLayout(identity)))
             throw new InvalidOperationException(L.Errors.StateMoved);
-        IntPtr handle = OpenCommandWrite(identity, GiveBaseRva);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.GiveBase);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {
@@ -391,8 +391,8 @@ internal static partial class GameMemory
         ArgumentOutOfRangeException.ThrowIfNegative(tile);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(tile, TileCount);
         uint access = ProcessQueryInformation | ProcessVmRead | ProcessVmWrite | ProcessVmOperation;
-        var camera = !identity.Verified && identity.DataProfile is not null &&
-            GameBuildProfiles.FindNative(identity) == GameBuildProfiles.NovemberNative ? NovemberCamera : null;
+        if (!GameCommandProfile.Supports(identity, GameCommand.Camera)) return L.Calls.WhyUnverified;
+        var camera = identity.Modules?.Adapter == BuildAdapter.November2026 ? NovemberCamera : null;
         // A registered environment bridge may own the frame slot and its restoration worker needs CREATE_THREAD.
         IntPtr handle = camera is null ? OpenGameWrite(access, identity) : OpenProcess(access | 0x0002, false, identity.ProcessId);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
@@ -441,6 +441,8 @@ internal static partial class GameMemory
     private static void ValidateProfiledOwnedItemCalls(IntPtr handle, GameIdentity identity, IReadOnlyList<RecordEdit> edits)
     {
         if (!edits.Any(edit => edit.Kind == RecordKind.Item)) return;
+        if (!GameCommandProfile.Supports(identity, GameCommand.OwnedItems))
+            throw new InvalidOperationException(L.Calls.WhyUnverified);
         var native = GameBuildProfiles.RequireNative(identity);
         if (!ProfiledFrameCodeMatches(handle, identity, native) ||
             !CommandCodeMatches(handle, identity, OwnedItemAddRva, OwnedItemAddStart) ||
@@ -460,11 +462,11 @@ internal static partial class GameMemory
         List<RecordEdit> items = [.. edits.Where(e => e.Kind == RecordKind.Item && e.Changes.Count > 0).DistinctBy(e => e.Address)];
         if (items.Count == 0) return [];
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
-        IntPtr handle = OpenCommandWrite(identity, OwnedItemAddRva);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.OwnedItems);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {
-            bool supported = GameCommandProfile.Supports(identity, OwnedItemAddRva);
+            bool supported = GameCommandProfile.Supports(identity, GameCommand.OwnedItems);
             ulong world = supported && TryReadPointer(handle, CommandWorldSlot(identity)) is ulong w ? w : 0;
             HashSet<ulong>? listed = world == 0 ? null : ReadOwnedItems(handle, identity, world);
             var lines = new List<string>();

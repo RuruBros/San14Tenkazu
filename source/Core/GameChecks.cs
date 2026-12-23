@@ -50,6 +50,23 @@ internal static class GameChecks
         return audit.Results;
     }
 
+    // Read-only candidates have no evidence for growth curves, DLC or optional command tables.
+    // Validate the core records independently; a missing or tiny sample is not a successful check.
+    internal static void RequireReadableWorld(GameSnapshot data)
+    {
+        if (data.Session is not { IsPlaying: true } || data.Date is null || data.Hour is < 0 or >= 24 ||
+            data.Forces.Count == 0 || data.CorpsRecords.Count == 0)
+            throw new InvalidDataException(L.Connection.BuildUnsupported);
+        var audit = Run(data, GameCatalog.Empty);
+        foreach (string group in new[] { City, County, Years, Force, Standing })
+        {
+            var checks = audit.Where(c => c.Group == group).ToArray();
+            if (!checks.Any(c => c.Total > 0 && c.Fit > 0) ||
+                checks.Any(c => !c.Passed || c.Total > 0 && c.Fit == 0))
+                throw new InvalidDataException($"{L.Connection.BuildUnsupported} ({group})");
+        }
+    }
+
     private sealed class SnapshotChecks(GameSnapshot data)
     {
         internal List<Check> Results { get; } = [];

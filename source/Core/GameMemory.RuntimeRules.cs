@@ -7,7 +7,7 @@ internal static partial class GameMemory
     internal static RuntimeRuleSettings? ReadRuntimeRules(GameIdentity identity)
     {
         if (!RuntimeRuleBuildProfile.Supports(identity) || !IsSameGame(identity)) return null;
-        GameCapabilities.Require(identity, GameFeature.RuntimeTraits);
+        RequireRuntimeAccess(identity);
         IntPtr handle = OpenRead(identity.ProcessId);
         try { return RuntimeRulePatches.DetectFull((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, RuntimeRuleBuildProfile.Find(identity)); }
         finally { CloseHandle(handle); }
@@ -66,6 +66,23 @@ internal static partial class GameMemory
     // Whether the connected game still needs the officer-data side of the saved rules: experience on the
     // wrong curve, levels clamped below their experience, or abilities/traits the original loader removed
     // that the located save still holds.
+    private static void RequireRuntimeAccess(GameIdentity identity)
+    {
+        if (identity.Modules is not { Patches.IsEmpty: false } modules)
+            throw new InvalidDataException(L.Compatibility.Unavailable);
+        foreach (var feature in modules.Patches) GameCapabilities.Require(identity, feature);
+    }
+
+    private static void RequireRuntimeFeatures(GameIdentity identity, RuntimeRuleSettings settings)
+    {
+        RuntimeRuleBuildProfile.RequireSettings(identity, settings);
+        if (settings.Traits9) GameCapabilities.Require(identity, GameFeature.RuntimeTraits);
+        if (settings.Expanded) GameCapabilities.Require(identity, GameFeature.RuntimeAbilities);
+        if (settings.TraitList9) GameCapabilities.Require(identity, GameFeature.TraitList);
+        // Restoration still requires the same live officer and world classes as detection.
+        if (settings == RuntimeRuleSettings.Original) RequireRuntimeAccess(identity);
+    }
+
     internal static bool RuntimeRulesNeedReapply(GameIdentity identity, GameLayout layout, RuntimeRuleSettings settings, string? runtimeReceipt = null)
     {
         lock (RuntimeRuleLock) return RuntimeRulesNeedReapplyLocked(identity, layout, settings, runtimeReceipt);
@@ -74,7 +91,7 @@ internal static partial class GameMemory
     private static bool RuntimeRulesNeedReapplyLocked(GameIdentity identity, GameLayout layout, RuntimeRuleSettings settings, string? runtimeReceipt)
     {
         if (!settings.Growth && !settings.Traits9 && !settings.Expanded) return false;
-        GameCapabilities.Require(identity, GameFeature.RuntimeAbilities);
+        RequireRuntimeFeatures(identity, settings);
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChanged);
         var current = ReadCurrentLayout(identity);
         if (!layout.SameStorage(current)) throw new InvalidOperationException(L.RuntimeErrors.Loading);
@@ -132,8 +149,7 @@ internal static partial class GameMemory
     {
         wanted.Validate();
         if (!RuntimeRuleBuildProfile.Supports(identity) || !IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
-        GameCapabilities.Require(identity, GameFeature.RuntimeAbilities);
-        if (wanted.TraitList9) GameCapabilities.Require(identity, GameFeature.TraitList);
+        RequireRuntimeFeatures(identity, wanted);
         var profile = RuntimeRuleBuildProfile.Find(identity);
         var traits = profile?.Traits;
         lock (RuntimeRuleLock)

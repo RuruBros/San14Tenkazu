@@ -15,7 +15,7 @@ internal static partial class RenderChecks
         GameSnapshot data = builder.Build(settings);
         OfficerRecord officer = data.OfficerById[2];
         var memory = new FakeMemory(data);
-        var identity = new GameIdentity(444, DateTime.UtcNow, 0x140000000, "fixture", true, TestGame.Classes);
+        var identity = new GameIdentity(444, DateTime.UtcNow, 0x140000000, GameBuildFacts.ExeSha256, true, TestGame.Classes);
         var layout = new GameLayout(new(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0),0,0,0,
             officer.Address - GameMemory.OfficerStride,2,0,0,0,[],[],0,0,0x1000);
         var file = new RuntimeRulePreferenceFile(Path.Combine(storage, "runtime-rules"));

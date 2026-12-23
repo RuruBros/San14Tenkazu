@@ -4,24 +4,28 @@ param(
     [Parameter(Mandatory=$true)][string]$BuildDirectory,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$DllSha256,
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{64}$')][string]$ManifestSha256,
+    [string]$ProfileId,
+    [switch]$VerifyOnly,
     [switch]$November2026
 )
 $ErrorActionPreference='Stop'
 & (Join-Path $PSScriptRoot 'Validate.ps1')
 $taskSource=Split-Path $PSScriptRoot -Parent
-$taskFolder=if($Kind -eq 'Season'){'Seasons'}else{'Environment'}
 $taskDll=$Kind+'Bridge.dll'
 $taskBuild=[IO.Path]::GetFullPath($BuildDirectory)
 $taskManifestPath=Join-Path $taskBuild 'build.json'
 if((Get-FileHash -LiteralPath $taskManifestPath).Hash.ToLowerInvariant() -cne $ManifestSha256){throw 'Native manifest differs from the explicitly verified pin.'}
 $taskManifest=Get-Content -LiteralPath $taskManifestPath -Raw | ConvertFrom-Json
-$taskProfilePath=Join-Path $PSScriptRoot $(if($November2026){'november2026.json'}else{'current.json'})
-$taskProfile=Get-Content -LiteralPath $taskProfilePath -Raw | ConvertFrom-Json
-$taskProfileHash=(Get-FileHash -LiteralPath $taskProfilePath).Hash.ToLowerInvariant()
-$taskProtocol=6
-if($taskManifest.protocolVersion -ne $taskProtocol -or $taskManifest.dllSha256 -cne $DllSha256 -or
-    $taskManifest.gameProfileId -cne $taskProfile.id -or $taskManifest.gameProfileSha256 -cne $taskProfileHash -or
-    $taskManifest.nativeContractId -cne $taskProfile.nativeContractId){throw 'Native protocol/profile/DLL pin differs.'}
+. (Join-Path $PSScriptRoot 'NativeProfile.ps1')
+if (!$ProfileId) { $ProfileId=$taskManifest.gameProfileId }
+$binding=Get-NativeProfile $ProfileId $Kind
+if ($PSBoundParameters.ContainsKey('November2026') -and $November2026.IsPresent -ne $binding.November) {
+    throw 'Requested adapter conflicts with the native profile ID.'
+}
+if ($binding.Module.DllSha256 -cne $DllSha256 -or $binding.Module.ManifestSha256 -cne $ManifestSha256) {
+    throw 'Native pins must be reviewed in the module registry before packing.'
+}
+Assert-NativeReceipt $binding $taskManifest $DllSha256
 if((Get-FileHash -LiteralPath (Join-Path $taskBuild $taskDll)).Hash.ToLowerInvariant() -cne $DllSha256){throw 'Native DLL differs.'}
 foreach($taskProperty in $taskManifest.hashes.PSObject.Properties){
     $taskName=$taskProperty.Name
@@ -34,14 +38,17 @@ foreach($taskProperty in $taskManifest.hashes.PSObject.Properties){
         $taskPart=switch([IO.Path]::GetExtension($taskName)){'.hlsl'{'Seasons/Shaders'} '.hlsli'{'Seasons/Shaders'} '.json'{'Seasons/Assets'} '.py'{'Reverse'} default{'Seasons/Native'}}
         Join-Path $taskSource ($taskPart+'/'+$taskName)
     }
-    if($November2026 -and $taskName -in @('GameBuildFacts.g.h','FrameSignatures.h','PrepareSignature.h','EnvironmentSignatures.h','EnvironmentNoticeSignatures.g.h')){
-        $taskCurrent=Join-Path $PSScriptRoot ('November2026/'+$taskFolder+'/Native/'+$taskName)
+    if($taskName -cin $binding.Module.Headers){
+        $taskCurrent=Join-Path $binding.Headers $taskName
     }
     if((Get-FileHash -LiteralPath $taskCurrent).Hash.ToLowerInvariant() -cne $taskProperty.Value -or
         (Get-FileHash -LiteralPath (Join-Path $taskBuild ('sources/'+$taskName))).Hash.ToLowerInvariant() -cne $taskProperty.Value){throw ('Native source differs: '+$taskName)}
 }
-$taskSuffix=if($November2026){'.November2026'}else{''}
-$taskOutput=Join-Path $taskSource ($taskFolder+'/Bundle/'+$Kind+'Bridge'+$taskSuffix+'.zip')
+if ($VerifyOnly) {
+    Write-Output "PASS $ProfileId $Kind package inputs; no archive written"
+    return
+}
+$taskOutput=$binding.Bundle
 $taskStaging=$taskOutput+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
 Add-Type -AssemblyName System.IO.Compression
 try{

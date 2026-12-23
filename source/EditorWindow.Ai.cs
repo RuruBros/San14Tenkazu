@@ -35,7 +35,7 @@ internal sealed partial class EditorWindow
 
     private async Task OpenAiAsync()
     {
-        if (busy) return;
+        if (busy || game?.ReadOnly == true) return;
         if (aiView is not null)
         {
             aiView.ShowSettings();

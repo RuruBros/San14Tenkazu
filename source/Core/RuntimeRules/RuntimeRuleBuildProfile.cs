@@ -9,15 +9,19 @@ internal sealed record RuntimeRuleBuildProfile(string ExeHash, uint ExecutableLi
     private static readonly Lazy<RuntimeRuleBuildProfile> November = new(LoadNovember);
 
     internal static RuntimeRuleBuildProfile? Find(GameIdentity identity) =>
-        identity.DataProfile is not null &&
-        string.Equals(identity.ExeHash, GameBuildProfiles.NovemberNative.ExeSha256, StringComparison.OrdinalIgnoreCase)
-            ? November.Value : null;
+        identity.Modules is { Adapter: BuildAdapter.November2026, Patches.IsEmpty: false } ? November.Value : null;
 
-    internal static bool Supports(GameIdentity identity) =>
-        identity.Verified || Find(identity) is not null;
+    internal static bool Supports(GameIdentity identity) => identity.Modules is { Patches.IsEmpty: false };
 
-    internal static bool SupportsBuild(string build) => GameBuildProfiles.Find(build) is not null ||
-        string.Equals(build, GameBuildProfiles.NovemberNative.ExeSha256, StringComparison.OrdinalIgnoreCase);
+    internal static bool SupportsBuild(string build) => GameBuildProfiles.Registered(build) is { } edition &&
+        GameModules.For(edition.Native) is { Patches.IsEmpty: false };
+
+    internal static void RequireSettings(GameIdentity identity, RuntimeRuleSettings settings)
+    {
+        settings.Validate();
+        if (identity.Modules is not { Patches.IsEmpty: false } modules || !modules.Allows(settings))
+            throw new InvalidDataException(L.Compatibility.Unavailable);
+    }
 
     private static RuntimeRuleBuildProfile LoadNovember()
     {

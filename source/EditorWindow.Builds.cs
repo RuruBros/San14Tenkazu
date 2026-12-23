@@ -1,16 +1,13 @@
 namespace San14Tenkazu;
 
-// Which game build the editor writes to: the verified one always; another (a patch) only once the user has allowed
-// writing to that build after seeing its self-checks, and then only the groups of values that passed (GameChecks).
+// Session recognition and permission to edit a field are separate decisions.
 internal sealed partial class EditorWindow
 {
-    // What is kept about unverified builds: whether writing was allowed, and where their tables are (KnownBuilds).
     private static readonly KnownBuilds builds = new(Program.DataFolder);
     private List<GameChecks.Check> checks = [];
     private bool writesAllowed;
+    private IReadOnlySet<FieldDef>? unavailableFields;
 
-    // After connecting: runs the checks and reports them; for another build, says how it was found and asks once
-    // whether to write to it.
     private void TrustBuild(GameIdentity identity, GameLayout found, GameSnapshot data)
     {
         checks = GameChecks.Run(data, catalog);
@@ -22,6 +19,10 @@ internal sealed partial class EditorWindow
         if (identity.DataProfile is not null)
         {
             writesAllowed = !identity.DataProfile.Fields.IsEmpty;
+            if (identity.ReadOnly) AddLog(L.Connection.ProfileReadOnly);
+            if (unavailableFields is { Count: > 0 } missing)
+                foreach (var group in missing.GroupBy(field => field.Record))
+                    AddLog($"{L.Connection.EditCodeChanged} ({group.Key} — {group.Count()})");
             return;
         }
         if (identity.Verified)
@@ -31,23 +32,9 @@ internal sealed partial class EditorWindow
             return;
         }
 
-        GameTables t = found.Tables;
-        string Offset(ulong table) => table == 0 ? L.Terms.None : $"{(table >= t.City ? "+" : "-")}0x{(table >= t.City ? table - t.City : t.City - table):X}";
-        AddLog(L.Builds.Unverified(identity.ExeHash[..16]));
-        AddLog("  " + L.Builds.TableOffsets(Offset(t.Force), Offset(t.Corps), Offset(t.Tile), Offset(t.County), Offset(t.Building), Offset(t.Officer), Offset(t.Unit),
-            Offset(t.State), Offset(t.Country), Offset(t.Item), Offset(t.Personality), Offset(t.Tactic), Offset(t.Policy), Offset(t.Ideology), Offset(t.Office), Offset(t.Rank)));
-
-        writesAllowed = builds.IsAllowed(identity.ExeHash);
-        if (!writesAllowed)
-        {
-            string[] passed = checks.Select(c => c.Group).Distinct().Where(g => checks.All(c => c.Group != g || c.Passed)).ToArray();
-            string[] blocked = checks.Select(c => c.Group).Distinct().Except(passed).ToArray();
-            writesAllowed = Confirm(
-                L.Builds.AllowWrites(passed.Length > 0 ? string.Join(", ", passed) : L.Terms.None, blocked.Length > 0 ? string.Join(", ", blocked) : L.Terms.None),
-                System.Windows.MessageBoxImage.Warning, defaultNo: true);
-            if (writesAllowed) Keep(() => builds.Allow(identity.ExeHash), L.Builds.AllowNotSaved);
-        }
-        AddLog(writesAllowed ? ("  " + L.Builds.WritesAllowed) : ("  " + L.Builds.ReadOnly));
+        // Old permission files must not promote an unregistered reader to a writer.
+        writesAllowed = false;
+        AddLog(L.Connection.ReadyReadOnly);
     }
 
     // Why values of these groups may not be written to the game now, or null when they may.
@@ -69,6 +56,8 @@ internal sealed partial class EditorWindow
         if (requested.Length > 0 && requested.All(field => field.Record is RecordKind.AiNode or RecordKind.AiArgs) &&
             game is { } identity && AiBuildProfile.IsNovember(identity) && aiStamp == AiBuildProfile.NovemberStock)
             return GameChecks.WriteBlock(false, writesAllowed, checks, []);
+        if (unavailableFields is { } missing && requested.FirstOrDefault(missing.Contains) is { } unavailable)
+            return L.Connection.FieldNotVerified(unavailable.Label);
         return ProfiledEdits.Block(profile, requested)
             ?? GameChecks.WriteBlock(false, writesAllowed, checks, ProfiledEdits.CheckedGroups(requested));
     }

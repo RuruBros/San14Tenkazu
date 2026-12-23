@@ -58,7 +58,7 @@ internal sealed partial class EditorWindow
     }
     private static object? Evidence(CompatibilityRead? read)=>read is null?null:new{
         read.Identity.ProcessId,read.Identity.StartTimeUtc,read.Identity.ModuleBase,read.Identity.ExeHash,read.Identity.Verified,
-        profile=GameBuildProfiles.Find(read.Identity.ExeHash) is {} p?new{p.Id,p.Sha256,p.LayoutId,p.NativeContractId}:null,
+        profile=GameBuildProfiles.FindNative(read.Identity) is {} p?new{p.Id,p.Sha256,p.LayoutId,p.NativeContractId}:null,
         read.Identity.Classes,read.Layout,read.SnapshotSha256,read.CatalogSha256,read.Date,read.Hour,read.Pace,read.GrowthKnown,read.Engine,read.Tables,
         checks=read.Checks.Select(c=>new{c.Group,c.What,c.Fit,c.Total,c.Needed,c.Tie,c.EvidenceKnown,c.Passed})};
 }

@@ -204,6 +204,10 @@ internal static partial class RenderChecks
         typeof(GameSnapshot).GetProperty(nameof(GameSnapshot.DemoFlag), Hidden)!.SetValue(navigationData, true);
         typeof(EditorWindow).GetField("snapshot", Hidden)!.SetValue(window, navigationData);
         Call(window, "ObservePlayerForce", navigationData);
+        Require(!playButton.IsEnabled, "A demo snapshot alone must not authorize the stop command");
+        typeof(EditorWindow).GetField("game", Hidden)!.SetValue(window,
+            new GameIdentity(-1, DateTime.UnixEpoch, 0x140000000, GameBuildFacts.ExeSha256, true, TestGame.Classes));
+        Call(window, "ObservePlayerForce", navigationData);
         Require(playButton.IsEnabled, "Live demo entry did not enable the persistent auto-stop button");
         Call(window, "SetBusy", true, false);
         Require(!playButton.IsEnabled && playButton.Visibility == W.Visibility.Visible, "Busy state hid or enabled auto stop");
@@ -211,6 +215,7 @@ internal static partial class RenderChecks
         typeof(GameSnapshot).GetProperty(nameof(GameSnapshot.DemoFlag), Hidden)!.SetValue(navigationData, false);
         Call(window, "ObservePlayerForce", navigationData);
         Require(!playButton.IsEnabled, "Live demo exit did not disable auto stop");
+        typeof(EditorWindow).GetField("game", Hidden)!.SetValue(window, null);
         Call(window, "FillLists");
         initialMap.ShowSection(PaneSection.Game);
         initialMap.Lists.ShowTab((int)ListKind.Cities);

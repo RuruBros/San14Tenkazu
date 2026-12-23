@@ -120,12 +120,12 @@ internal abstract class EditorCard : PanePage
         set => apply.IsEnabled = value;
     }
 
-    internal void SetDataProfile(GameDataProfile? profile)
+    internal void SetDataProfile(GameDataProfile? profile, IReadOnlySet<FieldDef>? unavailable = null)
     {
         void Visit(W.DependencyObject element)
         {
             if (element is WC.TextBox { Tag: FieldDef field } input)
-                input.IsReadOnly = profile is not null && !profile.Supports(field);
+                input.IsReadOnly = profile is not null && (!profile.Supports(field) || unavailable?.Contains(field) == true);
             foreach (var child in W.LogicalTreeHelper.GetChildren(element).OfType<W.DependencyObject>())
                 Visit(child);
         }

@@ -1,0 +1,95 @@
+[
+  {
+    "ProfileId": "san14ce-ko-87ed4e46590e",
+    "ProfileSha256": "675ea95ea6842d38e18e07fd923f926095dfb95cce210db18b64eeb2fded057f",
+    "Definition": "current.json",
+    "Adapter": "Original",
+    "HeaderRoot": "",
+    "Commands": [
+      "Demo",
+      "Surrender",
+      "GiveBase",
+      "OwnedItems",
+      "Alliance",
+      "Revival",
+      "Captivity",
+      "Independence",
+      "Transfer",
+      "Calendar",
+      "Camera"
+    ],
+    "Patches": [
+      "RuntimeTraits",
+      "RuntimeAbilities",
+      "TraitList"
+    ],
+    "Native": {
+      "Season": {
+        "Bundle": "SeasonBridge.zip",
+        "DllSha256": "3226032a2246c455f37fd76c96b6d54264d4bce3b15ec81e45e005d62bc1961c",
+        "ManifestSha256": "43c811590d3437934b61a563dca9cbdc37b709fb0aa4cd6f84d9179fc151d3c8",
+        "Headers": [
+          "GameBuildFacts.g.h",
+          "FrameSignatures.h",
+          "PrepareSignature.h"
+        ]
+      },
+      "Environment": {
+        "Bundle": "EnvironmentBridge.zip",
+        "DllSha256": "7ad1abebd61e63802a1d17b36884532961a04d09c5f9d97056777aae79065c5f",
+        "ManifestSha256": "eb023dc7cb9692bbe1bfdb00bc93361a01f1a80937359761dcab76b5804394b1",
+        "Headers": [
+          "GameBuildFacts.g.h",
+          "EnvironmentSignatures.h"
+        ]
+      }
+    }
+  },
+  {
+    "ProfileId": "san14ce-ko-782cf229a56c",
+    "ProfileSha256": "a93ae6075edb3e889477585e89f921d0e906f546e9841a950a71c6a75c33bc90",
+    "Definition": "november2026.json",
+    "Adapter": "November2026",
+    "HeaderRoot": "BuildProfiles/November2026/",
+    "Commands": [
+      "Demo",
+      "Surrender",
+      "GiveBase",
+      "OwnedItems",
+      "Alliance",
+      "Revival",
+      "Captivity",
+      "Independence",
+      "Transfer",
+      "Calendar",
+      "Camera"
+    ],
+    "Patches": [
+      "RuntimeTraits",
+      "RuntimeAbilities",
+      "TraitList"
+    ],
+    "Native": {
+      "Season": {
+        "Bundle": "SeasonBridge.November2026.zip",
+        "DllSha256": "5b068b8fec3bef4c25b06b9ba988bafc2f096e41537fe0e8a850cd3c58d189d7",
+        "ManifestSha256": "0de0c9fcac89a7c9c7025b2ed3191150f12bfd9cc8037c231993274f9008fb20",
+        "Headers": [
+          "GameBuildFacts.g.h",
+          "FrameSignatures.h",
+          "PrepareSignature.h"
+        ]
+      },
+      "Environment": {
+        "Bundle": "EnvironmentBridge.November2026.zip",
+        "DllSha256": "a8a0154e023070c7e3e8329217135cf9756cfccdce6a5ea33aa09051d9cc0d63",
+        "ManifestSha256": "ff118f5ebc607032f7f49ddac6fdb3299cbb6ea49c9b1f717c7ad536997f317d",
+        "Headers": [
+          "GameBuildFacts.g.h",
+          "EnvironmentSignatures.h",
+          "EnvironmentNoticeSignatures.g.h"
+        ]
+      }
+    }
+  }
+]

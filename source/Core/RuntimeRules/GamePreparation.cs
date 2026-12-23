@@ -36,6 +36,9 @@ internal sealed class GamePreparation(GamePreparationAccess access)
         Func<CancellationToken, Task>? wait = null, int attempts = 240)
     {
         preference.CheckBuild(access.Build());
+        var edition = GameBuildProfiles.Registered(preference.Build);
+        if (edition is null || GameModules.For(edition.Native)?.Allows(preference.Settings) != true)
+            throw new InvalidOperationException(L.Preparation.Unsupported);
         cancellationToken.ThrowIfCancellationRequested();
         if (access.IsRunning()) throw new InvalidOperationException(L.Preparation.AlreadyRunning);
         if (!intentUnchanged()) throw new InvalidOperationException(L.Rules.ProfileMoved);

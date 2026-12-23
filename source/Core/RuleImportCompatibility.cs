@@ -82,7 +82,7 @@ internal sealed class RuleImportCompatibility(RuleProfile source, RuleProfile ta
 
     internal bool RangeHeld(RuleKey key) => EditorValueRanges.IsFormationCombat(key)
         && (EditorValueRanges.PreserveFormation(source, key, source.Desired(key))
-            || EditorValueRanges.PreserveFormation(target, key, target.Desired(key)));
+            || target.Table("formation") is not null && EditorValueRanges.PreserveFormation(target, key, target.Desired(key)));
 
     internal bool Eligible(RuleOverride edit)
     {

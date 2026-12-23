@@ -51,7 +51,10 @@ internal static partial class GameMemory
         {
             ulong worldPointerRva = readOnly?.WorldPointerRva ?? BasePointerRva;
             ulong root = ReadPointers(handle, identity.ModuleBase + worldPointerRva, 1)[0];
-            return root == 0 ? null : TryBuildLayout(handle, identity, ProfiledTables(checked(root + BaseAdjust)));
+            if (root == 0) return null;
+            var schema = readOnly?.Layout ?? GameBuildProfiles.Current.Layout;
+            var layout = TryBuildLayout(handle, identity, schema.Tables(root));
+            return identity.ReadOnly && layout?.State == 0 ? null : layout;
         }
         finally { CloseHandle(handle); }
     }
@@ -62,7 +65,7 @@ internal static partial class GameMemory
         ulong root = ReadPointers(handle, identity.ModuleBase + profile.WorldPointerRva, 1)[0];
         var tables = layout.Tables;
         bool SameArray(ulong table, ulong array) => array == 0 || ReadPointers(handle, table, 1)[0] == array;
-        if (root == 0 || ProfiledTables(checked(root + BaseAdjust)) != tables ||
+        if (root == 0 || profile.Layout.Tables(root) != tables ||
             !SameArray(tables.City, layout.CityArray) || !SameArray(tables.County, layout.CountyArray) ||
             !SameArray(tables.Officer, layout.OfficerArray) || !SameArray(tables.Tile, layout.TileArray) ||
             !SameArray(tables.Building, layout.BuildingArray) || !SameArray(tables.Unit, layout.UnitArray) ||
@@ -93,7 +96,7 @@ internal static partial class GameMemory
         {
             if (identity.DataProfile is not { } profile) return read(new ProcessMemory(handle));
             var session = RequirePlayingSession(identity);
-            RequireRuleCode(handle, identity, profile);
+            RequireRuleCode(handle, identity, profile, feature);
             T result = read(new ProcessMemory(handle));
             if (session.Entries[2].Address != RequirePlayingSession(identity).Entries[2].Address)
                 throw new InvalidOperationException(L.Rules.Stale);
@@ -107,7 +110,7 @@ internal static partial class GameMemory
         GameCapabilities.Require(identity, feature);
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         if (identity.DataProfile is { } profile)
-            return WithProfiledRuleTable(identity, ReadCurrentLayout(identity), profile, (memory, _) => write(memory));
+            return WithProfiledRuleTable(identity, ReadCurrentLayout(identity), profile, (memory, _) => write(memory), feature);
         IntPtr legacy = OpenGameWrite(ProcessQueryInformation | ProcessVmRead | ProcessVmWrite | ProcessVmOperation, identity);
         if (legacy == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try { return write(new ProcessMemory(legacy)); }
@@ -115,20 +118,20 @@ internal static partial class GameMemory
     }
 
     private static T WithProfiledRuleTable<T>(GameIdentity identity, GameLayout layout, GameDataProfile profile,
-        Func<IRecordMemory, GameSnapshot, T> action) =>
+        Func<IRecordMemory, GameSnapshot, T> action, GameFeature? feature = null) =>
         WithProfiledEditSession(identity, layout, (handle, data) =>
         {
-            RequireRuleCode(handle, identity, profile);
+            RequireRuleCode(handle, identity, profile, feature);
             return action(new ProfiledRuleMemory(handle), data);
         });
 
-    private static void RequireRuleCode(IntPtr handle, GameIdentity identity, GameDataProfile profile)
+    private static void RequireRuleCode(IntPtr handle, GameIdentity identity, GameDataProfile profile, GameFeature? feature)
     {
-        if (profile.RuleGuards.IsDefaultOrEmpty) throw new InvalidDataException(L.Rules.Incompatible);
-        foreach (var guard in profile.RuleGuards)
+        foreach (var guard in profile.RuleGuards.Required(feature))
         {
             ulong address = checked(identity.ModuleBase + guard.Rva);
-            RequireEditPage(handle, address, guard.Length, 0x20, identity.ModuleBase);
+            try { RequireEditPage(handle, address, guard.Length, 0x20, identity.ModuleBase); }
+            catch (InvalidOperationException ex) { throw new InvalidDataException(ex.Message, ex); }
             if (Convert.ToHexString(SHA256.HashData(ReadBytes(handle, address, guard.Length))) != guard.Sha256)
                 throw new InvalidDataException(L.Connection.EditCodeChanged);
         }

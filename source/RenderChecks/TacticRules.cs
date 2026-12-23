@@ -36,8 +36,9 @@ internal static partial class RenderChecks
             if (!passed) throw new InvalidOperationException("Tactic rule check failed: " + scenario);
         }
         var fixture = new TacticFixture(); Func<GamePace> pace = () => GamePace.Paused;
-        var access = new RuleGameAccess(g => FormationMemory.Read(fixture, g), (_, _) => pace(),
-            (g, s, c) => FormationMemory.Apply(fixture, g, s, c), g => TacticMemory.Read(fixture, g),
+        bool formationAvailable = true, tacticsAvailable = true;
+        var access = new RuleGameAccess(g => formationAvailable ? FormationMemory.Read(fixture, g) : throw new InvalidDataException("formation guard"), (_, _) => pace(),
+            (g, s, c) => FormationMemory.Apply(fixture, g, s, c), g => tacticsAvailable ? TacticMemory.Read(fixture, g) : throw new InvalidDataException("tactic guard"),
             (g, s, c) => TacticMemory.Apply(fixture, g, s, c));
         string storage = Path.Combine(output, "tactic-storage-" + Guid.NewGuid().ToString("N"));
         var window = OfflineEditor(() => false, Path.Combine(storage, "seasons"), Path.Combine(storage, "ai"), storage, access);
@@ -55,6 +56,67 @@ internal static partial class RenderChecks
             var migratedUndo = Field<List<EditorUndo>>(window, "undoHistory")[0].Rule!;
             Record("baseline-addition-preserves-undo", migratedUndo.Stamp == kept.Stamp && migratedUndo.Before.Table("tactic") is not null
                 && migratedUndo.After.Table("tactic") is not null && migratedUndo.Before.Defaults.Where(d => d.Key.Table == "formation").SequenceEqual(original.Defaults), new { preserved = true });
+            void Partial(bool formations, bool tactics)
+            {
+                formationAvailable = formations; tacticsAvailable = tactics;
+                Await((Task)Call(window, "PollRulesAsync")!);
+                Record($"partial-formation-{formations}-tactic-{tactics}",
+                    (Field<FormationSnapshot?>(window, "ruleSnapshot") != null) == formations &&
+                    (Field<TacticSnapshot?>(window, "tacticRuleSnapshot") != null) == tactics &&
+                    Field<RuleProfileRead>(window, "ruleKept").Stamp == kept.Stamp &&
+                    file.Read().Stamp == kept.Stamp && fixture.Writes == 0, new { formations, tactics });
+            }
+            Partial(true, false);
+            Partial(false, true);
+            Partial(true, true);
+            var unavailable = EditorWindow.ReadAvailableRules(access with
+                { ReadTactics = _ => throw new InvalidDataException("tactic guard") }, fixture.Identity);
+            var missingKey = TacticRules.Key(1, TacticRules.Field("amount1"));
+            bool staleRejected = false;
+            try
+            {
+                EditorWindow.ReadAvailableRules(access with
+                    { ReadTactics = _ => fixture.Snapshot() with { Root = fixture.Formations.Root + 8 } }, fixture.Identity);
+            }
+            catch (InvalidOperationException) { staleRejected = true; }
+            Record("partial-refuses-stale-world-and-missing-undo",
+                staleRejected && !unavailable.MatchesChanges([new(missingKey, 9, 10)]) &&
+                unavailable.Has("formation") && !unavailable.Has("tactic"), new { staleRejected });
+            var changedCatalog = new RuleReadState(fixture.Formations.Snapshot() with { Catalog = new string('0', 64) }, fixture.Snapshot())
+                .CompatibleTables(kept.Profile, fixture.Identity.ExeHash);
+            Record("partial-holds-changed-catalog-only", !changedCatalog.Has("formation") && changedCatalog.Has("tactic")
+                && changedCatalog.Unavailable.Length == 1 && file.Read().Stamp == kept.Stamp, new { fixture.Writes });
+
+            var partialStorage = Path.Combine(output, "partial-storage-" + Guid.NewGuid().ToString("N"));
+            var partialWindow = OfflineEditor(() => false, partialStorage, partialStorage, partialStorage, access);
+            try
+            {
+                Set(partialWindow, "game", fixture.Identity);
+                Set(partialWindow, "snapshot", new TestGame().Build());
+                Set(partialWindow, "layout", Field<GameLayout>(window, "layout"));
+                formationAvailable = false;
+                Await((Task)Call(partialWindow, "PollRulesAsync")!);
+                var partialFile = Field<RuleProfileFile>(partialWindow, "ruleFile");
+                var before = partialFile.Read();
+                var saved = before.Profile!;
+                Record("partial-stores-tactics-on-first-connection", saved.Table("formation") == null &&
+                    saved.Table("tactic") != null && !saved.AutoApply, new { fixture.Writes });
+                var history = Field<List<EditorUndo>>(partialWindow, "undoHistory");
+                history.Add(new("tactic-history", [], new(saved, saved, before.Stamp, [])));
+                formationAvailable = true;
+                pace = () => GamePace.Running;
+                Await((Task)Call(partialWindow, "PollRulesAsync")!);
+                Record("partial-awaits-pause-for-returning-table", Field<FormationSnapshot?>(partialWindow, "ruleSnapshot") == null &&
+                    Field<TacticSnapshot?>(partialWindow, "tacticRuleSnapshot") != null && partialFile.Read().Stamp == before.Stamp, new { fixture.Writes });
+                pace = () => GamePace.Paused;
+                Await((Task)Call(partialWindow, "PollRulesAsync")!);
+                var after = partialFile.Read();
+                Record("partial-restores-formation-and-undo", after.Profile?.Table("formation") != null &&
+                    history.Single().Rule!.Stamp == after.Stamp && history.Single().Rule!.Before.Table("formation") != null &&
+                    after.Profile.Defaults.Where(d => d.Key.Table == "tactic").SequenceEqual(saved.Defaults) &&
+                    !after.Profile.AutoApply && fixture.Writes == 0, new { fixture.Writes });
+            }
+            finally { formationAvailable = true; pace = () => GamePace.Paused; partialWindow.Close(); }
             var map = Field<MapView>(window, "map"); map.Lists.ShowTab((int)ListKind.Tactics);
             Record("tactic-list-navigation", map.Lists.Section == PaneSection.Data && (bool)Call(window, "Show", new TacticTarget(1))!, new { tab = map.Lists.Tab });
             var card = map.TacticEditor;

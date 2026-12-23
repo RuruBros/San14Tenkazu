@@ -34,7 +34,7 @@ internal sealed partial class EditorWindow
     private async Task HandleSessionUnavailableAsync(GameIdentity identity, GameSessionObservation session)
     {
         if (game != identity) return;
-        var sessionLayout = identity.DataProfile?.Session ?? (identity.Verified ? GameSessionReader.Original : null);
+        var sessionLayout = identity.SessionLayout;
         if (sessionLayout is not null && snapshot?.Session is { } previous && session.IsChildTransitionOf(previous, sessionLayout))
         {
             ObserveSession(identity, session);
@@ -195,6 +195,7 @@ internal sealed partial class EditorWindow
         if (data.Session is {} loadedSession) ObserveSession(identity, loadedSession);
         var names = await Task.Run(() => GameMemory.ReadCountryNames(identity, found), token);
         var loadedCatalog = await Task.Run(() => GameMemory.ReadCatalog(identity, found), token);
+        var held = await Task.Run(() => GameMemory.InspectFields(identity), token);
         await Task.Run(() => GameMemory.RequirePlayingSession(identity), token);
         var ranges = await Task.Run(() => EditorRangeEvidence.AtConnection(executable), token);
         token.ThrowIfCancellationRequested();
@@ -202,6 +203,7 @@ internal sealed partial class EditorWindow
         formationEditor.RangeEvidence = ranges.Formation;
         personalityEditor.RangeEvidence = ranges.Personality;
         countryNames = names;
+        unavailableFields = held;
         catalog = loadedCatalog;
         officerEditor.SetCatalog(catalog);
         forceEditor.SetNames(countryNames, catalog);
@@ -219,7 +221,7 @@ internal sealed partial class EditorWindow
             bool preserve = rulesWindow.HasPendingChanges;
             runtimeRulesIdentity = identity; rulesWindow.SetOffline(!RuntimeRuleBuildProfile.Supports(identity) && identity.DataProfile is not null);
             rulesWindow.ShowSettings(data.RuntimeRules, preserve);
-            if (!preserve && runtimeRuleFile.For(identity).Read() is { } savedRules) rulesWindow.ShowSaved(savedRules, select: true);
+            if (!preserve && RuntimeRuleBuildProfile.Supports(identity) && runtimeRuleFile.For(identity).Read() is { } savedRules) rulesWindow.ShowSaved(savedRules, select: true);
         }
         layoutRecovering = false;
         SelectEnvironmentProfile(identity);
@@ -227,7 +229,7 @@ internal sealed partial class EditorWindow
         map.SetSnapshot(data);
         FillLists();
         TrustBuild(identity, found, data);
-        if (aiView is not null) await aiView.RereadAsync();
+        if (!identity.ReadOnly && aiView is not null) await aiView.RereadAsync();
         if (!IsActiveConnection(identity)) return;
         liveTimer.Start();
         status.Text = ConnectedStatus(identity);
@@ -240,6 +242,7 @@ internal sealed partial class EditorWindow
     // A close, disconnect or session change can run between any two awaits.
     private async Task ReapplyConnectionSettingsAsync(GameIdentity identity, bool retry, bool initial = false)
     {
+        if (identity.ReadOnly) return;
         if (initial && IsActiveConnection(identity)) await ReapplyAiAsync();
         if (IsActiveConnection(identity)) await ReapplyRuntimeRulesAsync(retry);
         if (IsActiveConnection(identity)) await ReapplyEnvironmentAsync(retry);
@@ -263,8 +266,10 @@ internal sealed partial class EditorWindow
             if (identity.Verified || identity.DataProfile is not null)
                 found = await Task.Run(() => GameMemory.ReadCurrentLayout(identity));
             if (connectionClosed || game != identity) return;
+            var held = await Task.Run(() => GameMemory.InspectFields(identity));
             var data = await Task.Run(() => GameMemory.ReadSnapshot(identity, found));
             if (connectionClosed || game != identity) return;
+            unavailableFields = held;
             snapshot = data;
             if (!layout.SameStorage(found)) undoHistory.RemoveAll(h => h.Rule is null);
             layout = found;
@@ -274,7 +279,7 @@ internal sealed partial class EditorWindow
             aiView?.DiscardDrafts();
             FillLists();
             ReopenEditor();
-            if (aiView is not null) await aiView.RereadAsync();
+            if (!identity.ReadOnly && aiView is not null) await aiView.RereadAsync();
             if (!IsActiveConnection(identity)) return;
             status.Text = L.Connection.Reread;
             ObservePlayerForce(snapshot);
@@ -433,7 +438,8 @@ internal sealed partial class EditorWindow
             demoNoticed = true;
             AddLog(L.Auto.Detected);
         }
-        if (playButton.IsEnabled != (!busy && data.IsDemoPlay && (game?.DataProfile is null || writesAllowed))) UpdateControls();
+        if (playButton.IsEnabled != (!busy && data.IsDemoPlay && game is { } current &&
+            GameCommandProfile.Supports(current, GameCommand.Demo) && (current.DataProfile is null || writesAllowed))) UpdateControls();
     }
 
     private async Task ResumePlayAsync()

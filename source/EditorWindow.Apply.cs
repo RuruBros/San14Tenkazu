@@ -120,10 +120,15 @@ internal sealed partial class EditorWindow
 
     private async Task<bool> CheckWritePaceAsync(GameIdentity identity, GameLayout found, List<RecordEdit> edits)
     {
-        // Linked values wait for [정지]; plain ones go in while the game runs (GameChecks.PaceBlock). Telling the
-        // pace watches the clock for up to 0.8 s (all of it while paused), so only a linked value waits for it.
+        // Profiled writes always require a pause. Legacy simple edits need no clock observation.
         bool linked = edits.Any(e => e.Changes.Any(c => LinkedFields.Contains(c.Field)));
-        GamePace pace = linked ? await Task.Run(() => GameMemory.ReadPace(identity, found)) : GamePace.Unknown;
+        bool requiresPause = identity.DataProfile is not null;
+        GamePace pace = linked || requiresPause ? await Task.Run(() => GameMemory.ReadPace(identity, found)) : GamePace.Unknown;
+        if (requiresPause && pace != GamePace.Paused)
+        {
+            ReportError(new InvalidOperationException(L.Connection.EditPauseRequired));
+            return false;
+        }
         if (GameChecks.PaceBlock(pace, edits.SelectMany(e => e.Changes)) is { } running)
         {
             ReportError(new InvalidOperationException(running));
@@ -131,7 +136,7 @@ internal sealed partial class EditorWindow
         }
         status.Text = L.Apply.Writing;
         SetOperationProgress(L.Apply.Writing);
-        if (!linked && snapshot?.Pace == GamePace.Running) AddLog(L.Apply.WritingWhileRunning);
+        if (!linked && !requiresPause && snapshot?.Pace == GamePace.Running) AddLog(L.Apply.WritingWhileRunning);
         foreach (RecordEdit edit in edits)
             AddLog(L.Apply.Request(edit.Label, string.Join(", ", edit.Changes.Select(c => $"{c.Field.Label} {c.Field.Read(edit.Expected):N0} → {c.Value:N0}"))));
         WarnAboveCaps(edits);

@@ -43,7 +43,19 @@ environment Native contract, with separately pinned bridges and original code.
 Runtime rules use an independently pinned patch and trait-list profile for that
 executable. Its camera command has a separate native guard. AI uses an
 independent stock tree digest and versioned decision map for that executable.
-An unregistered executable has no approved session layout for editor attachment.
+An unregistered executable may use a read-only session when the required
+RTTI exists and exactly one registered pair of session code guards matches.
+The live state stack, world root, table storage and required record checks
+must still pass. This path supplies no write, patch, command, Native or
+automatic settings permissions. Both registered profiles share a checked
+table layout. Each retains its own session and world pointer.
+
+For the November data profile, a field needs its full chain of guards.
+Each rule table checks its own original code and the common codec. Policy
+and policy effects are checked together. A missing table keeps its saved
+edits on hold. The explicit partial schema allows a first baseline without
+formation and gains the formation catalog only after a stable paused read.
+Imports keep unavailable entries out of the merge and disable auto-apply.
 
 Adding an EXE hash is not sufficient to support another game version: review its
 layout/ABI and dependencies, add the appropriate generated adapter and Native
@@ -67,8 +79,28 @@ the exact definition, output inventory, output bytes, and resource bytes. Core
 MSBuild and both Native build scripts run this check; neither silently regenerates
 or accepts stale output. Byte-preserving Git attributes cover these inputs.
 The November definition has a separate lock and emits its bridge headers under
-`November2026`. Pass `-November2026` to the Native build and packing scripts
-to use that version.
+`November2026`. The module inventory in `modules.json` binds each exact profile
+ID and digest to its adapter, permitted commands, runtime features, generated
+headers and independent DLL and receipt digests. Review the inventory and its
+compiled digest in `GameModules.cs` together. Unsupported IDs and mismatched
+adapters fail before a command or module can run. Native builds keep the
+original compiler scripts and translate the selected profile to their switches.
+
+Verify every registered bridge, or select one by its stable profile ID.
+
+```powershell
+.\source\BuildProfiles\BuildNative.ps1 -VerifyOnly
+.\source\BuildProfiles\BuildNative.ps1 -VerifyOnly -ProfileId san14ce-ko-782cf229a56c -Kind Environment
+```
+
+To compile a candidate, replace `-VerifyOnly` with `-OutputDirectory` and
+a new directory. Compilation checks the receipt and generated headers and
+leaves release pins unchanged. Both packing scripts accept `-ProfileId` and
+`-VerifyOnly` to validate the build inputs without writing an archive. The
+legacy `-November2026` switch must agree with the supplied profile and receipt.
+Core MSBuild verifies the registered DLL and receipt hashes before compiling.
+The release checks additionally compare the embedded source snapshots and
+PE identities for each registered module.
 
 Both DLLs export read-only `San14BuildProfileIdentity` data. Managed code inspects
 the on-disk PE export without loading or calling the DLL and checks it against

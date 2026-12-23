@@ -48,7 +48,7 @@ internal static partial class RenderChecks
         var previous=SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(System.Windows.Threading.Dispatcher.CurrentDispatcher));
         string root=System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(),".cache","developer-completion-"+Guid.NewGuid().ToString("N"));
-        var identity=new GameIdentity(111,DateTime.UtcNow,0x140000000,"fixture",true,TestGame.Classes);
+        var identity=new GameIdentity(111,DateTime.UtcNow,0x140000000,GameBuildFacts.ExeSha256,true,TestGame.Classes);
         var layout=new GameLayout(new(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0),0,0,0,0,0,0,0,0,[],[],0,0,0x1000);
         new RuntimeRulePreferenceFile(System.IO.Path.Combine(root,"runtime-rules")).Save(new(1,identity.ExeHash,RuntimeRuleSettings.Original,false));
         using var entered=new ManualResetEventSlim();using var release=new ManualResetEventSlim();bool fail=false;

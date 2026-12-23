@@ -78,10 +78,28 @@ internal static partial class RenderChecks
             Call(editor, "SaveImportedRules", SettingsImportSource.Read(sourcePath), identity, baseline, kept.Stamp, null);
             Check(target.Read().Profile!.Desired(key) == baseline.Default(key) + 1 && File.ReadAllText(legacyPath) == "preserve-other-build",
                 "import-writes-only-november-target-profile");
+            var officer = Field<EditorCard>(editor, "officerEditor");
+            var inputs = Descendants(officer).OfType<WC.TextBox>().Where(input => input.Tag is FieldDef).ToArray();
+            var held = new HashSet<FieldDef> { (FieldDef)inputs.First().Tag };
+            officer.SetDataProfile(identity.DataProfile, held);
+            Check(inputs.Any(i => !i.IsReadOnly) && inputs.All(i => i.IsReadOnly == held.Contains((FieldDef)i.Tag)),
+                "field-guard-disables-only-affected-inputs");
+            officer.SetDataProfile(identity.DataProfile);
+            Check(inputs.All(i => !i.IsReadOnly), "field-guard-restores-inputs-after-recheck");
             Set("busy", true); Call(editor, "UpdateControls");
             Check(!Field<PlateButton>(force, "heal").IsEnabled && !Field<PlateButton>(editor, "unlockButton").IsEnabled,
                 "busy-blocks-all-new-actions");
-            Set("busy", false); Set("snapshot", null); Call(editor, "UpdateControls");
+            Set("busy", false);
+            var reader = (identity with { ExeHash = new string('D', 64) }).BindReadLayout(layout => layout == identity.SessionLayout);
+            Set("game", reader); Set("writesAllowed", false);
+            Call(editor, "ResetRules"); Call(editor, "UpdateControls");
+            Check(reader.ReadOnly && Field<PlateButton>(editor, "reloadButton").IsEnabled &&
+                new[] { "runtimeRulesButton", "environmentButton", "rulesImportButton", "unlockButton", "playButton", "undoButton" }
+                    .All(name => !Field<PlateButton>(editor, name).IsEnabled) &&
+                !((PlateButton)typeof(EditorCard).GetField("apply", Hidden)!.GetValue(officer)!).IsEnabled,
+                "unregistered-reader-permits-refresh-without-writes-or-version-settings");
+            Set("game", identity); Set("writesAllowed", true);
+            Set("snapshot", null); Call(editor, "UpdateControls");
             Check(!Field<PlateButton>(editor, "unlockButton").IsEnabled && !Field<PlateButton>(editor, "rulesImportButton").IsEnabled,
                 "disconnected-actions-stay-blocked");
         }

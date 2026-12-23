@@ -127,6 +127,10 @@ internal static partial class RenderChecks
                 var batch = Field<PlateButton>(editor, "batchRevivalButton");
                 Check("list-batch-revival-starts-disabled", !batch.IsEnabled);
                 typeof(EditorWindow).GetField("snapshot", Hidden)!.SetValue(editor, data);
+                Call(editor, "UpdateControls");
+                Check("snapshot-alone-cannot-revive", !batch.IsEnabled);
+                typeof(EditorWindow).GetField("game", Hidden)!.SetValue(editor,
+                    new GameIdentity(-1, DateTime.UnixEpoch, 0x140000000, GameBuildFacts.ExeSha256, true, TestGame.Classes));
                 Call(editor, "FillLists");
                 var lists = Field<ListsCard>(editor, "lists");
                 Field<MapView>(editor, "map").ShowLists(true);

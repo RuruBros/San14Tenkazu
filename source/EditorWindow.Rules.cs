@@ -33,21 +33,73 @@ internal sealed record RuleGameAccess(
         (game,snapshot,changes) => GameMemory.ApplyPlainRules(game,snapshot,changes), RuleDataset.Read, RuleDataset.Guard);
 }
 
-internal sealed record RuleReadState(FormationSnapshot Formation, TacticSnapshot? Tactic, PolicySnapshot? Policy = null, OfficeSnapshot? Office = null, PlainRuleSnapshot? Rank = null, PlainRuleSnapshot? Doctrine = null)
+internal sealed record RuleReadState(FormationSnapshot? AvailableFormation, TacticSnapshot? Tactic, PolicySnapshot? Policy = null, OfficeSnapshot? Office = null, PlainRuleSnapshot? Rank = null, PlainRuleSnapshot? Doctrine = null)
 {
-    internal Dictionary<RuleKey, int> Values => Formation.Values.Concat(Tactic?.Values ?? []).Concat(Policy?.Values ?? []).Concat(Office?.Values ?? []).Concat(Rank?.Values ?? []).Concat(Doctrine?.Values ?? []).ToDictionary();
+    // The file comparison diagnostic explicitly needs the formation table.
+    internal FormationSnapshot Formation => AvailableFormation ?? throw new InvalidOperationException(L.Rules.NotReady);
+    internal string[] Unavailable { get; init; } = [];
+    internal ulong State => AvailableFormation?.State ?? Tactic?.State ?? Policy?.State ?? Office?.State ?? Rank?.State
+        ?? Doctrine?.State ?? throw new InvalidOperationException(L.Rules.NotReady);
+    internal bool Has(string table) => table switch
+    {
+        "formation" => AvailableFormation is not null, "tactic" => Tactic is not null,
+        "policy" or "policyeffect" => Policy is not null, "office" => Office is not null,
+        "rank" => Rank is not null, "doctrine" => Doctrine is not null, _ => false
+    };
+    internal Dictionary<RuleKey, int> Values => (AvailableFormation?.Values ?? []).Concat(Tactic?.Values ?? []).Concat(Policy?.Values ?? []).Concat(Office?.Values ?? []).Concat(Rank?.Values ?? []).Concat(Doctrine?.Values ?? []).ToDictionary();
     internal string Name(RuleKey key) => key.Table switch { "formation" => Formation.Record(key.Record).Name, "tactic" => Tactic!.Record(key.Record).Name, "office" => Office!.Record(key.Record).Name, "rank" => Rank!.Record(key.Record).Name, "doctrine" => Doctrine!.Record(key.Record).Name, _ => Policy!.Record(key.Table, key.Record).Name };
     internal void Check(RuleProfile profile, string build)
     {
-        Formation.Check(profile, build);
-        if (profile.Table("tactic") is not null) (Tactic ?? throw new InvalidOperationException(L.Rules.NotReady)).Check(profile, build);
-        if (profile.Table("policy") is not null) (Policy ?? throw new InvalidOperationException(L.Rules.NotReady)).Check(profile, build);
-        if (profile.Table("office") is not null) (Office ?? throw new InvalidOperationException(L.Rules.NotReady)).Check(profile, build);
-        if (profile.Table("rank") is not null) (Rank ?? throw new InvalidOperationException(L.Rules.NotReady)).Check(profile,build);
-        if (profile.Table("doctrine") is not null) (Doctrine ?? throw new InvalidOperationException(L.Rules.NotReady)).Check(profile,build);
+        profile.Validate();
+        if (!profile.Build.Equals(build, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(L.Rules.Incompatible);
+        AvailableFormation?.Check(profile, build);
+        Tactic?.Check(profile, build);
+        Policy?.Check(profile, build);
+        Office?.Check(profile, build);
+        Rank?.Check(profile, build);
+        Doctrine?.Check(profile, build);
     }
-    internal bool SameStorage(RuleReadState other) => Formation.Root == other.Formation.Root && Formation.State == other.Formation.State
-        && Formation.Array == other.Formation.Array && Formation.Catalog == other.Formation.Catalog
+    // A corrupt settings file or another build invalidates the whole read. A catalog change
+    // in a valid file holds only that table, including both halves of a policy.
+    internal RuleReadState CompatibleTables(RuleProfile? profile, string build)
+    {
+        if (profile is null) return this;
+        profile.Validate();
+        if (!profile.Build.Equals(build, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(L.Rules.Incompatible);
+        var failures = Unavailable.ToList();
+        T? Match<T>(T? table, string name, Action<T> check) where T : class
+        {
+            if (table is null || profile.Table(name) is null) return table;
+            try { check(table); return table; }
+            catch (InvalidDataException error)
+            {
+                failures.Add($"{name} — {error.Message}");
+                return null;
+            }
+        }
+        var result = new RuleReadState(
+            Match(AvailableFormation, "formation", s => s.Check(profile, build)),
+            Match(Tactic, "tactic", s => s.Check(profile, build)),
+            Match(Policy, "policy", s => s.Check(profile, build)),
+            Match(Office, "office", s => s.Check(profile, build)),
+            Match(Rank, "rank", s => s.Check(profile, build)),
+            Match(Doctrine, "doctrine", s => s.Check(profile, build))) { Unavailable = [.. failures] };
+        if (!result.AnyTable) throw new InvalidDataException(string.Join(Environment.NewLine, failures));
+        return result;
+    }
+
+    private bool AnyTable => AvailableFormation != null || Tactic != null || Policy != null || Office != null || Rank != null || Doctrine != null;
+    internal RuleReadState SelectTables(Func<string, bool> include) => this with
+    {
+        AvailableFormation = include("formation") ? AvailableFormation : null,
+        Tactic = include("tactic") ? Tactic : null, Policy = include("policy") ? Policy : null,
+        Office = include("office") ? Office : null, Rank = include("rank") ? Rank : null,
+        Doctrine = include("doctrine") ? Doctrine : null
+    };
+
+    internal bool SameStorage(RuleReadState other) => AvailableFormation?.Root == other.AvailableFormation?.Root
+        && AvailableFormation?.State == other.AvailableFormation?.State
+        && AvailableFormation?.Array == other.AvailableFormation?.Array && AvailableFormation?.Catalog == other.AvailableFormation?.Catalog
         && Tactic?.Root == other.Tactic?.Root && Tactic?.State == other.Tactic?.State && Tactic?.Array == other.Tactic?.Array && Tactic?.Catalog == other.Tactic?.Catalog
         && (Policy is null ? other.Policy is null : other.Policy is not null && Policy.SameStorage(other.Policy))
         && (Office is null ? other.Office is null : other.Office is not null && Office.SameStorage(other.Office))
@@ -57,7 +109,7 @@ internal sealed record RuleReadState(FormationSnapshot Formation, TacticSnapshot
     {
         if (changes.Length == 0) return true;
         var values = Values;
-        return changes.All(c => values[c.Key] == c.After);
+        return changes.All(c => values.TryGetValue(c.Key, out int value) && value == c.After);
     }
 
     internal bool SameValues(RuleReadState other)
@@ -86,6 +138,7 @@ internal sealed partial class EditorWindow
     private bool rulePolling;
     private long ruleRevision;
     private string ruleNotice = "";
+    private string ruleFailures = "";
 
     private static bool SupportsRuleTables(GameIdentity identity) =>
         identity.Verified || identity.DataProfile is { RuleGuards.IsDefaultOrEmpty: false };
@@ -122,7 +175,7 @@ internal sealed partial class EditorWindow
         var buildFile = BuildRuleFile(identity);
         var observed = await Task.Run(() =>
         {
-            if (ruleAccess.Pace(identity, currentLayout with { State = state.Formation.State }) != GamePace.Paused)
+            if (ruleAccess.Pace(identity, currentLayout with { State = state.State }) != GamePace.Paused)
                 throw new InvalidOperationException(L.Rules.PauseFirst);
             string hash = readDataset(identity);
             var confirmed = ReadRules(identity);
@@ -197,7 +250,7 @@ internal sealed partial class EditorWindow
         rankRuleSnapshot = null;
         doctrineRuleSnapshot = null;
         ruleKept = null;
-        ruleNotice = "";
+        ruleNotice = ruleFailures = "";
     }
 
     // Re-read semantic values regardless of date. A reload that reconstructs records and one that resets
@@ -232,21 +285,28 @@ internal sealed partial class EditorWindow
             RuleProfileRead read = await Task.Run(file.Read);
             if (!Current()) return;
             if (read.Profile is null && ruleKept?.Profile is not null) throw new InvalidOperationException(L.Rules.ProfileMoved);
+            state = state.CompatibleTables(read.Profile, identity.ExeHash);
+            string failures = string.Join(Environment.NewLine, state.Unavailable);
+            if (failures.Length > 0 && failures != ruleFailures) AddLog(failures);
+            ruleFailures = failures;
             if (RequiredBaselineUpdate(state, read.Profile, identity.ExeHash) is { } initialized)
             {
-                GamePace pace = await Task.Run(() => ruleAccess.Pace(identity, currentLayout with { State = state.Formation.State }));
+                GamePace pace = await Task.Run(() => ruleAccess.Pace(identity, currentLayout with { State = state.State }));
                 if (!Current()) return;
                 if (pace != GamePace.Paused)
                 {
                     ruleNotice = L.Rules.PauseFirst;
-                    FollowRuleState(state, read);
+                    // A newly returned table cannot be displayed against a missing baseline.
+                    FollowRuleState(state.SelectTables(table => read.Profile?.Table(table) != null), read);
                     return;
                 }
-                var verified = await Task.Run(() => ReadRules(identity));
+                var verified = await Task.Run(() => ReadRules(identity).CompatibleTables(read.Profile, identity.ExeHash));
                 if (!Current()) return;
                 if (!verified.SameValues(state)) throw new InvalidOperationException(L.Rules.Stale);
-                var baseline = read.Profile ?? verified.Formation.Baseline(identity.ExeHash);
-                verified.Formation.Check(baseline, identity.ExeHash);
+                var baseline = read.Profile ?? verified.AvailableFormation?.Baseline(identity.ExeHash)
+                    ?? RuleProfile.WithoutFormation(identity.ExeHash);
+                if (!baseline.Build.Equals(identity.ExeHash, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException(L.Rules.Incompatible);
                 baseline = AddNewBaselines(baseline, verified);
                 BeginWrite();
                 string previousStamp = read.Stamp;
@@ -260,11 +320,11 @@ internal sealed partial class EditorWindow
             RuleProfile profile = read.Profile!;
             state.Check(profile, identity.ExeHash);
             var values = state.Values;
-            var plan = profile.Reapply(values);
+            var plan = profile.Reapply(values, state.Has);
             string notice = string.Join(",", plan.Conflicts.Select(k => $"{k.Table}:{k.Record}:{k.Field}:{values.GetValueOrDefault(k)}"));
             if (profile.AutoApply && plan.Apply.Length > 0 && !RulesPending)
             {
-                GamePace pace = await Task.Run(() => ruleAccess.Pace(identity, currentLayout with { State = state.Formation.State }));
+                GamePace pace = await Task.Run(() => ruleAccess.Pace(identity, currentLayout with { State = state.State }));
                 if (!Current()) return;
                 // Inputs can change while the pause observation is in flight.
                 if (pace == GamePace.Paused && !RulesPending)
@@ -305,10 +365,11 @@ internal sealed partial class EditorWindow
     // Preserve the priority of initialization notices when several tables arrive at once.
     private static string? RequiredBaselineUpdate(RuleReadState state, RuleProfile? profile, string build)
     {
-        bool identities = profile is not null && (profile.FormationIdentities is null
+        if (state.AvailableFormation != null && profile?.Table("formation") is null) return L.Rules.Initialized;
+        bool identities = profile is not null && (state.AvailableFormation != null && profile.FormationIdentities is null
             || state.Tactic?.Identities is not null && profile.Table("tactic") is { Identities: null }
             || state.Policy is not null && state.Policy.Catalogs.Any(c => c.Identities != null && profile.Table(c.Table) is { Identities: null }));
-        if (identities) state.Formation.Check(profile!, build);
+        if (identities) state.AvailableFormation?.Check(profile!, build);
         if (state.Doctrine is not null && profile?.Table("doctrine") is null) return DoctrineRules.Spec.Initialized;
         if (state.Rank is not null && profile?.Table("rank") is null) return RankRules.Spec.Initialized;
         if (state.Office is not null && profile?.Table("office") is null) return L.Rules.OfficesInitialized;
@@ -322,18 +383,19 @@ internal sealed partial class EditorWindow
         int latest = undoHistory.FindLastIndex(h => h.Rule is not null);
         for (int i = 0; i < undoHistory.Count; ++i)
             if (undoHistory[i].Rule is { } undo && undo.Before.Build == baseline.Build && undo.After.Build == baseline.Build
-                && undo.Before.Catalog == baseline.Catalog && undo.After.Catalog == baseline.Catalog)
+                && undo.Before.Catalog == undo.After.Catalog && (undo.Before.Catalog == baseline.Catalog
+                    || undo.Before.Table("formation") is null && checkedState.AvailableFormation != null))
                 undoHistory[i] = undoHistory[i] with { Rule = undo with {
                     Before = AddNewBaselines(undo.Before, checkedState), After = AddNewBaselines(undo.After, checkedState),
                     Stamp = i == latest && undo.Stamp == previousStamp ? newStamp : undo.Stamp } };
     }
 
     private void FollowRuleState(RuleReadState state, RuleProfileRead read) =>
-        FollowRuleRead(state.Formation, read, state.Tactic, state.Policy, state.Office, state.Rank, state.Doctrine);
+        FollowRuleRead(state.AvailableFormation, read, state.Tactic, state.Policy, state.Office, state.Rank, state.Doctrine);
 
-    private void FollowRuleRead(FormationSnapshot fresh, RuleProfileRead read, TacticSnapshot? tactics = null, PolicySnapshot? policies = null, OfficeSnapshot? offices = null, PlainRuleSnapshot? ranks = null, PlainRuleSnapshot? doctrines = null)
+    private void FollowRuleRead(FormationSnapshot? fresh, RuleProfileRead read, TacticSnapshot? tactics = null, PolicySnapshot? policies = null, OfficeSnapshot? offices = null, PlainRuleSnapshot? ranks = null, PlainRuleSnapshot? doctrines = null)
     {
-        if (ruleSnapshot is { } old && (old.Root != fresh.Root || old.State != fresh.State || old.Array != fresh.Array))
+        if (ruleSnapshot is { } old && (fresh is null || old.Root != fresh.Root || old.State != fresh.State || old.Array != fresh.Array))
             undoHistory.RemoveAll(h => h.Rule is null); // Address-based history is invalid for a new table.
         ruleSnapshot = fresh;
         tacticRuleSnapshot = tactics;
@@ -366,7 +428,7 @@ internal sealed partial class EditorWindow
 
     private async Task<bool> WriteRuleAsync(RuleChange[] changes, RuleProfile after, string summary, bool undoable = true)
     {
-        if (busy || game is not { } identity || !SupportsRuleTables(identity) || layout is null || ruleSnapshot is not { } expected || ruleKept?.Profile is not { } before) return false;
+        if (busy || game is not { } identity || !SupportsRuleTables(identity) || layout is null || ruleKept?.Profile is not { } before) return false;
         RuleProfileFile file = RuleFileFor(identity);
         string stamp = ruleKept.Stamp;
         if (changes.All(c => c.Before == c.After) && before.SameAs(after))
@@ -375,16 +437,16 @@ internal sealed partial class EditorWindow
         SetBusy(true, scanning: false);
         try
         {
-            var expectedState = new RuleReadState(expected, tacticRuleSnapshot, policyRuleSnapshot, officeRuleSnapshot, rankRuleSnapshot, doctrineRuleSnapshot);
+            var expectedState = VisibleRules();
             expectedState.Check(before, identity.ExeHash);
             after.Validate();
-            if (changes.Any(c => c.Before != c.After) && await Task.Run(() => ruleAccess.Pace(identity, layout with { State = expected.State })) != GamePace.Paused)
+            if (changes.Any(c => c.Before != c.After) && await Task.Run(() => ruleAccess.Pace(identity, layout with { State = expectedState.State })) != GamePace.Paused)
                 throw new InvalidOperationException(L.Rules.PauseFirst);
             RuleReadState? written = null;
             ruleKept = await Task.Run(() => WithRuleDataset(identity, () => file.Commit(after, stamp,
                 () => written = ApplyRules(identity, expectedState, changes),
                 () => ApplyRules(identity, written!, Reverse(changes)))));
-            ruleSnapshot = written!.Formation; tacticRuleSnapshot = written.Tactic; policyRuleSnapshot = written.Policy; officeRuleSnapshot = written.Office; rankRuleSnapshot=written.Rank; doctrineRuleSnapshot=written.Doctrine;
+            ruleSnapshot = written!.AvailableFormation; tacticRuleSnapshot = written.Tactic; policyRuleSnapshot = written.Policy; officeRuleSnapshot = written.Office; rankRuleSnapshot=written.Rank; doctrineRuleSnapshot=written.Doctrine;
             FollowOfficeCatalog();
             if (undoable)
             {
@@ -415,11 +477,11 @@ internal sealed partial class EditorWindow
             GameIdentity identity = game!.Value;
             RuleProfileRead current = RuleFileFor(identity).Read();
             if (current.Stamp != undo.Stamp) throw new InvalidOperationException(L.Rules.UndoMoved);
-            RuleReadState fresh = await Task.Run(() => ReadRules(identity));
+            RuleReadState fresh = await Task.Run(() => ReadRules(identity).CompatibleTables(undo.After, identity.ExeHash));
             fresh.Check(undo.After, identity.ExeHash);
             if (!fresh.MatchesChanges(undo.Changes)) throw new InvalidOperationException(L.Rules.UndoMoved);
             if (!Confirm(L.Undo.Ask(entry.Summary))) return;
-            ruleSnapshot = fresh.Formation; tacticRuleSnapshot = fresh.Tactic; policyRuleSnapshot = fresh.Policy; officeRuleSnapshot = fresh.Office; rankRuleSnapshot=fresh.Rank; doctrineRuleSnapshot=fresh.Doctrine;
+            ruleSnapshot = fresh.AvailableFormation; tacticRuleSnapshot = fresh.Tactic; policyRuleSnapshot = fresh.Policy; officeRuleSnapshot = fresh.Office; rankRuleSnapshot=fresh.Rank; doctrineRuleSnapshot=fresh.Doctrine;
             ruleKept = current;
             SetBusy(false, scanning: false);
             if (await WriteRuleAsync(undo.Changes.Select(c => c with { Before = c.After, After = c.Before }).ToArray(), undo.Before, L.Undo.Undoing(entry.Summary), undoable: false))
@@ -448,27 +510,51 @@ internal sealed partial class EditorWindow
             .ToList();
     }
 
-    private RuleReadState ReadRules(GameIdentity identity)
+    private RuleReadState ReadRules(GameIdentity identity) => ReadAvailableRules(ruleAccess, identity);
+
+    internal static RuleReadState ReadAvailableRules(RuleGameAccess access, GameIdentity identity)
     {
-        FormationSnapshot formation = ruleAccess.Read(identity);
-        TacticSnapshot? tactics = ruleAccess.ReadTactics?.Invoke(identity);
-        if (tactics is not null && (tactics.Root != formation.Root || tactics.State != formation.State)) throw new InvalidOperationException(L.Rules.Stale);
-        PolicySnapshot? policies = ruleAccess.ReadPolicies?.Invoke(identity);
-        if (policies is not null && (policies.Root != formation.Root || policies.State != formation.State)) throw new InvalidOperationException(L.Rules.Stale);
-        OfficeSnapshot? offices = ruleAccess.ReadOffices?.Invoke(identity);
-        if (offices is not null && (offices.Root != formation.Root || offices.State != formation.State)) throw new InvalidOperationException(L.Rules.Stale);
-        PlainRuleSnapshot? ranks=ruleAccess.ReadRanks?.Invoke(identity);
-        if (ranks is not null && (ranks.Root!=formation.Root || ranks.State!=formation.State)) throw new InvalidOperationException(L.Rules.Stale);
-        PlainRuleSnapshot? doctrines=ruleAccess.ReadDoctrines?.Invoke(identity);
-        if (doctrines is not null && (doctrines.Root!=formation.Root || doctrines.State!=formation.State)) throw new InvalidOperationException(L.Rules.Stale);
-        return new(formation, tactics, policies, offices, ranks, doctrines);
+        var errors = new List<string>();
+        T? Read<T>(string name, Func<GameIdentity, T>? read) where T : class
+        {
+            if (read is null) return null;
+            try { return read(identity); }
+            // A table-specific validation failure must not suppress other tables. A process,
+            // session, clock, file or storage race still invalidates the entire observation.
+            catch (InvalidDataException error)
+            {
+                errors.Add($"{name} — {error.Message}");
+                return null;
+            }
+        }
+        var formation = Read("formation", access.Read);
+        var tactics = Read("tactic", access.ReadTactics);
+        var policies = Read("policy / policyeffect", access.ReadPolicies);
+        var offices = Read("office", access.ReadOffices);
+        var ranks = Read("rank", access.ReadRanks);
+        var doctrines = Read("doctrine", access.ReadDoctrines);
+        (ulong Root, ulong State)? world = null;
+        void Check(ulong? root, ulong? state)
+        {
+            if (root is null || state is null) return;
+            if (world is not null && world != (root.Value, state.Value)) throw new InvalidOperationException(L.Rules.Stale);
+            world = (root.Value, state.Value);
+        }
+        Check(formation?.Root, formation?.State);
+        Check(tactics?.Root, tactics?.State);
+        Check(policies?.Root, policies?.State);
+        Check(offices?.Root, offices?.State);
+        Check(ranks?.Root, ranks?.State);
+        Check(doctrines?.Root, doctrines?.State);
+        if (world is null) throw new InvalidDataException(string.Join(Environment.NewLine, errors));
+        return new(formation, tactics, policies, offices, ranks, doctrines) { Unavailable = [.. errors] };
     }
     private bool RulesPending => HasRuleDraft(OpenEditor) || disconnectedEditors.Any(HasRuleDraft);
     private static bool HasRuleDraft(EditorCard? card) =>
         card is (FormationEditorCard or TacticEditorCard or PolicyEditorCard or OfficeEditorCard or PlainRuleEditorCard) && card.Pending > 0;
     private static RuleProfile AddNewBaselines(RuleProfile profile, RuleReadState state)
     {
-        profile = state.Formation.WithIdentities(profile);
+        if (state.AvailableFormation is { } formation) profile = profile.AddFormation(formation);
         if (state.Tactic is { } tactics) profile = profile.AddTactics(tactics);
         if (state.Policy is { } policies) profile = profile.AddPolicies(policies);
         if (state.Office is { } offices) profile = profile.AddOffices(offices);
@@ -590,18 +676,19 @@ internal sealed partial class EditorWindow
             policies = changes.Where(c => c.Key.Table is "policy" or "policyeffect").ToArray(), offices = changes.Where(c => c.Key.Table == "office").ToArray();
         RuleChange[] ranks=changes.Where(c => c.Key.Table=="rank").ToArray();
         RuleChange[] doctrines=changes.Where(c => c.Key.Table=="doctrine").ToArray();
-        if (formations.Length + tactics.Length + policies.Length + offices.Length + ranks.Length + doctrines.Length != changes.Length) throw new InvalidOperationException(L.Rules.BadProfile);
+        if (changes.Any(c => !expected.Has(c.Key.Table)) || formations.Length + tactics.Length + policies.Length + offices.Length + ranks.Length + doctrines.Length != changes.Length) throw new InvalidOperationException(L.Rules.BadProfile);
         FormationSnapshot? writtenFormation = null; TacticSnapshot? writtenTactic = null; PolicySnapshot? writtenPolicy = null; OfficeSnapshot? writtenOffice = null;
         PlainRuleSnapshot? writtenRank=null,writtenDoctrine=null;
         try
         {
-            if (formations.Length > 0 || tactics.Length + policies.Length + offices.Length + ranks.Length + doctrines.Length == 0) writtenFormation = ruleAccess.Apply(identity, expected.Formation, formations);
+            if (formations.Length > 0 || changes.Length == 0 && expected.AvailableFormation != null) writtenFormation = ruleAccess.Apply(identity, expected.Formation, formations);
             if (tactics.Length > 0) writtenTactic = (ruleAccess.ApplyTactics ?? throw new InvalidOperationException(L.Rules.NotReady))(identity, expected.Tactic!, tactics);
             if (policies.Length > 0) writtenPolicy = (ruleAccess.ApplyPolicies ?? throw new InvalidOperationException(L.Rules.NotReady))(identity, expected.Policy!, policies);
             if (offices.Length > 0) writtenOffice = (ruleAccess.ApplyOffices ?? throw new InvalidOperationException(L.Rules.NotReady))(identity, expected.Office!, offices);
             if (ranks.Length>0) writtenRank=(ruleAccess.ApplyRanks ?? throw new InvalidOperationException(L.Rules.NotReady))(identity,expected.Rank!,ranks);
             if (doctrines.Length>0) writtenDoctrine=(ruleAccess.ApplyDoctrines ?? throw new InvalidOperationException(L.Rules.NotReady))(identity,expected.Doctrine!,doctrines);
-            RuleReadState result = expected.Tactic is null && expected.Policy is null && expected.Office is null && expected.Rank is null && expected.Doctrine is null && writtenFormation is not null ? new(writtenFormation, null) : ReadRules(identity);
+            RuleReadState result = expected.Tactic is null && expected.Policy is null && expected.Office is null && expected.Rank is null && expected.Doctrine is null && writtenFormation is not null
+                ? new(writtenFormation, null) : ReadRules(identity).SelectTables(expected.Has);
             if (!expected.SameStorage(result) || !result.MatchesChanges(changes)) throw new InvalidOperationException(L.Rules.Stale);
             return result;
         }

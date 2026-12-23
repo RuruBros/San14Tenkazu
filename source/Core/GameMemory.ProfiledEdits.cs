@@ -31,14 +31,40 @@ internal static class ProfiledEdits
     internal static IEnumerable<string> CheckedGroups(IEnumerable<FieldDef> fields)
         => fields.Where(f => f != OfficerFields.Loyalty).Select(GameChecks.GroupOf).Distinct();
 
+    // An optional preflight for the editor. Share reads for fields with a common serializer,
+    // but keep the result per field. Never use this cache to authorize a write.
+    internal static IReadOnlySet<FieldDef> UnavailableFields(GameDataProfile profile, Func<GameDataGuard, byte[]> read)
+    {
+        var matches = new Dictionary<(ulong, int, string), bool>();
+        bool Matches(GameDataGuard guard)
+        {
+            var key = (guard.Rva, guard.Length, guard.Sha256);
+            if (matches.TryGetValue(key, out bool result)) return result;
+            try { result = MatchesCode(guard, read(guard)); }
+            catch (System.ComponentModel.Win32Exception) { result = false; }
+            return matches[key] = result;
+        }
+        return profile.Fields.Where(pair => !pair.Value.RequiredCode.All(Matches)).Select(pair => pair.Key).ToHashSet();
+    }
+
+    private static bool MatchesCode(GameDataGuard guard, byte[] code) => code.Length == guard.Length &&
+        string.Equals(Convert.ToHexString(SHA256.HashData(code)), guard.Sha256, StringComparison.Ordinal);
+
+    // Missing evidence disables the optional reader. Writes always run the throwing check again.
+    internal static bool HasCode(GameDataProfile profile, IEnumerable<FieldDef> fields, Func<GameDataGuard, byte[]> read)
+    {
+        var requested = fields.ToArray();
+        if (requested.Length == 0 || requested.Any(f => !profile.Supports(f))) return false;
+        try { RequireCode(profile, requested, read); return true; }
+        catch (Exception ex) when (ex is InvalidDataException or System.ComponentModel.Win32Exception) { return false; }
+    }
+
     internal static void RequireCode(GameDataProfile profile, IEnumerable<FieldDef> fields, Func<GameDataGuard, byte[]> read)
     {
         foreach (var guard in fields.SelectMany(field => profile.Fields[field].RequiredCode)
             .DistinctBy(guard => (guard.Rva, guard.Length, guard.Sha256)))
         {
-            byte[] code = read(guard);
-            if (code.Length != guard.Length ||
-                !string.Equals(Convert.ToHexString(SHA256.HashData(code)), guard.Sha256, StringComparison.Ordinal))
+            if (!MatchesCode(guard, read(guard)))
                 throw new InvalidDataException(L.Connection.EditCodeChanged);
         }
     }
@@ -99,6 +125,19 @@ internal static class ProfiledEdits
 
 internal static partial class GameMemory
 {
+    internal static IReadOnlySet<FieldDef>? InspectFields(GameIdentity identity)
+    {
+        if (identity.DataProfile is not { Fields.IsEmpty: false } profile) return null;
+        if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChanged);
+        IntPtr handle = OpenRead(identity.ProcessId);
+        try
+        {
+            return ProfiledEdits.UnavailableFields(profile,
+                guard => ReadBytes(handle, checked(identity.ModuleBase + guard.Rva), guard.Length));
+        }
+        finally { CloseHandle(handle); }
+    }
+
     private static T WithProfiledEditSession<T>(GameIdentity identity, GameLayout layout, Func<IntPtr, GameSnapshot, T> action,
         (ulong Start, ulong End)[]? executingRanges = null)
     {

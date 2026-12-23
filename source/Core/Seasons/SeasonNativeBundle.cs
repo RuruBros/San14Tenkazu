@@ -9,10 +9,9 @@ namespace San14Tenkazu.Seasons;
 // A matching resident DLL uses its real path; the native path guard stays intact.
 internal static class SeasonNativeBundle
 {
-    internal const string DllHash="3226032a2246c455f37fd76c96b6d54264d4bce3b15ec81e45e005d62bc1961c";
-    private const string ManifestHash="43c811590d3437934b61a563dca9cbdc37b709fb0aa4cd6f84d9179fc151d3c8";
-    private const string NovemberDllHash="5b068b8fec3bef4c25b06b9ba988bafc2f096e41537fe0e8a850cd3c58d189d7";
-    private const string NovemberManifestHash="0de0c9fcac89a7c9c7025b2ed3191150f12bfd9cc8037c231993274f9008fb20";
+    private static NativeBinding Binding(GameBuildProfile profile) => GameModules.Require(profile, NativeModule.Season);
+    internal static string DllHashFor(GameBuildProfile profile) => Binding(profile).DllSha256;
+    internal static string DllHash => DllHashFor(GameBuildProfiles.Current);
     private static readonly string[] SourceNames=["SeasonBridge.cpp","SeasonBridgeProtocol.h","SeasonBridgeChecks.cpp",
         "FrameSignatures.h","PrepareSignature.h","RuntimeGuard.h","SeasonTreeColorGpu.h","SeasonTreeColorSource.hlsl","BuildSeasonBridge.ps1",
         "SeasonSceneChecks.cpp","SeasonSceneGpu.h","SeasonWeatherCapture.h","SeasonWorldGpu.h","SeasonShaderTranslation.h","SeasonShaderProfiles.h","SeasonShaderAdmission.h","SeasonGroundSourceGpu.h","SeasonTreeCatalog.h",
@@ -21,12 +20,10 @@ internal static class SeasonNativeBundle
         "SeasonGameWeather.hlsl","SeasonGameParameters.hlsli","SeasonCommon.hlsli","SeasonTreeCoverage.hlsli","SeasonWeather.hlsli","EnvironmentWeather.h","EnvironmentNoticeTrace.h","SeasonNoticeArt.h","SeasonNoticeCausality.h","SeasonPerformance.h","SeasonPerformanceChecks.cpp","SeasonPerformanceWeather.h","EnvironmentWeatherTiming.h","HookTransaction.h","GameBuildFacts.g.h"];
     private static readonly object Gate=new();
     private static string Hash(byte[] bytes)=>Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
-    private static bool November(GameBuildProfile profile)=>profile==GameBuildProfiles.NovemberNative;
-    internal static string DllHashFor(GameBuildProfile profile)=>November(profile)?NovemberDllHash:DllHash;
-
     private static Dictionary<string,byte[]> ReadBundle(GameBuildProfile profile)
     {
-        string resource=November(profile)?"Seasons.SeasonBridge.November2026.zip":"Seasons.SeasonBridge.zip";
+        var binding = Binding(profile);
+        string resource = "Seasons." + binding.Bundle;
         using var input=typeof(SeasonNativeBundle).Assembly.GetManifestResourceStream(resource) ??
             throw new InvalidDataException("The native season bundle is missing");
         using var zip=new ZipArchive(input,ZipArchiveMode.Read);
@@ -39,7 +36,7 @@ internal static class SeasonNativeBundle
             using var stream=entry.Open();using var bytes=new MemoryStream();stream.CopyTo(bytes);files.Add(entry.FullName,bytes.ToArray());
         }
         if(files.Count!=expected.Count||Hash(files["SeasonBridge.dll"])!=DllHashFor(profile)||
-            Hash(files["build.json"])!=(November(profile)?NovemberManifestHash:ManifestHash))
+            Hash(files["build.json"])!=binding.ManifestSha256)
             throw new InvalidDataException("Native bundle differs from the verified build");
         using var reader=new StreamReader(new MemoryStream(files["build.json"]));
         using var manifest=JsonDocument.Parse(reader.ReadToEnd());
@@ -66,8 +63,9 @@ internal static class SeasonNativeBundle
 
     internal static void VerifySources(string seasonDirectory)
     {
-        VerifySources(seasonDirectory,GameBuildProfiles.Current);
-        VerifySources(seasonDirectory,GameBuildProfiles.NovemberNative);
+        foreach (var edition in GameBuildProfiles.Editions)
+            if (GameModules.For(edition.Native)?.Native.ContainsKey(NativeModule.Season) == true)
+                VerifySources(seasonDirectory, edition.Native);
     }
     private static void VerifySources(string seasonDirectory,GameBuildProfile profile)
     {
@@ -76,8 +74,8 @@ internal static class SeasonNativeBundle
         {
             string folder=Path.GetExtension(name) switch{".hlsl" or ".hlsli"=>"Shaders",".json"=>"Assets",".py"=>Path.Combine("..","Reverse"),_=>"Native"};
             string path=name is "EnvironmentWeather.h" or "EnvironmentWeatherTiming.h" or "EnvironmentNoticeTrace.h" or "HookTransaction.h"?Path.Combine(seasonDirectory,"..","Environment","Native",name):Path.Combine(seasonDirectory,folder,name);
-            if(November(profile)&&name is ("GameBuildFacts.g.h" or "FrameSignatures.h" or "PrepareSignature.h"))
-                path=Path.Combine(seasonDirectory,"..","BuildProfiles","November2026","Seasons","Native",name);
+            if (Binding(profile).Headers.Contains(name))
+                path = GameModules.For(profile)!.HeaderPath(seasonDirectory, NativeModule.Season, name);
             if(Hash(File.ReadAllBytes(path))!=Hash(files["sources/"+name]))
                 throw new InvalidDataException($"Native bundle is stale for checkout source: {name}");
         }

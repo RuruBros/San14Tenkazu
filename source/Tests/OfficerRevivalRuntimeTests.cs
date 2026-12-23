@@ -23,7 +23,7 @@ public sealed class OfficerRevivalRuntimeTests
         ulong C(string name) => classes.GetProperty(name).GetUInt64();
         var types = TestGame.Classes with { Officer = C("Officer"), City = C("City"), Gate = C("Gate"), Corps = C("Corps"), Force = C("Force") };
         ulong exe = input.GetProperty("exe").GetUInt64(), raw = input.GetProperty("raw").GetUInt64(), state = input.GetProperty("state").GetUInt64();
-        var identity = new GameIdentity(0, DateTime.UnixEpoch, exe, "captured-verified-code", true, types);
+        var identity = new GameIdentity(0, DateTime.UnixEpoch, exe, GameBuildFacts.ExeSha256, true, types);
         var tables = new GameTables(0, 0, 0, raw + 0xE270, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         var layout = new GameLayout(tables, 0, 0, 0, 0, 0, 0, 0, 0, [], [], 0, 0, state);
         byte[] Bytes(JsonElement r) => Convert.FromHexString(r.GetProperty("hex").GetString()!);

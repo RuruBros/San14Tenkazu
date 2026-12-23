@@ -34,6 +34,29 @@ internal sealed record RuleProfile(int Version, string Build, string Schema, str
 {
     internal const int CurrentVersion = 2;
     internal const string CurrentSchema = "rules-v2";
+    private const string PartialSchema = "rules-without-formation-v1";
+
+    // An unavailable formation table has no fingerprint. Never manufacture rows or a fallback digest.
+    internal static RuleProfile WithoutFormation(string build) =>
+        new(CurrentVersion, build, PartialSchema, "", false, [], [], []);
+
+    internal RuleProfile AddFormation(FormationSnapshot snapshot)
+    {
+        if (Table("formation") is not null)
+        {
+            snapshot.Check(this, Build);
+            return snapshot.WithIdentities(this);
+        }
+        if (Schema != PartialSchema) throw new InvalidDataException(L.Rules.Incompatible);
+        var formation = snapshot.Baseline(Build);
+        var result = this with
+        {
+            Schema = CurrentSchema, Catalog = formation.Catalog, FormationIdentities = formation.FormationIdentities,
+            Catalogs = [.. formation.Catalogs!, .. Catalogs!], Defaults = [.. formation.Defaults, .. Defaults]
+        };
+        result.Validate();
+        return result;
+    }
 
     // Profiles replace these arrays on table additions and edits. Key the indexes by the array
     // itself so a record 'with' copy cannot retain another profile's defaults or overrides.
@@ -103,13 +126,15 @@ internal sealed record RuleProfile(int Version, string Build, string Schema, str
 
     internal void Validate() => Validate(fileProjection: false);
 
-    // A disk projection can omit an unrecognized table. Saved/live profiles always require formation and the policy pair.
+    // A disk projection can omit an unrecognized table. Only the explicit partial schema can omit formation in a saved profile.
     internal void ValidateFileProjection() => Validate(fileProjection: true);
 
     private void Validate(bool fileProjection)
     {
-        if (Version != CurrentVersion || Schema != CurrentSchema || Build is not { Length: 64 } || !Build.All(Uri.IsHexDigit)
-            || Catalog is not { Length: 64 } || !Catalog.All(Uri.IsHexDigit) || Defaults is null || Overrides is null || Catalogs is null)
+        bool partial = !fileProjection && Schema == PartialSchema;
+        if (Version != CurrentVersion || !partial && Schema != CurrentSchema || Build is not { Length: 64 } || !Build.All(Uri.IsHexDigit)
+            || (partial ? Catalog != "" || FormationIdentities is not null : Catalog is not { Length: 64 } || !Catalog.All(Uri.IsHexDigit))
+            || Defaults is null || Overrides is null || Catalogs is null)
             throw new InvalidDataException(L.Rules.BadProfile);
         if (FormationIdentities is string identities)
         {
@@ -135,7 +160,7 @@ internal sealed record RuleProfile(int Version, string Build, string Schema, str
         {
             if (tables.Count == 0 || Overrides.Length != 0) throw new InvalidDataException(L.Rules.BadProfile);
         }
-        else if (!tables.Contains("formation") || tables.Contains("policy") != tables.Contains("policyeffect"))
+        else if (tables.Count == 0 || tables.Contains("formation") == partial || tables.Contains("policy") != tables.Contains("policyeffect"))
             throw new InvalidDataException(L.Rules.BadProfile);
         var keys = new HashSet<RuleKey>();
         foreach (RuleDefault entry in Defaults)
@@ -183,12 +208,14 @@ internal sealed record RuleProfile(int Version, string Build, string Schema, str
         return result;
     }
 
-    internal (RuleChange[] Apply, RuleKey[] Conflicts) Reapply(IReadOnlyDictionary<RuleKey, int> current)
+    internal (RuleChange[] Apply, RuleKey[] Conflicts) Reapply(IReadOnlyDictionary<RuleKey, int> current,
+        Func<string, bool>? available = null)
     {
         var apply = new List<RuleChange>();
         var conflicts = new List<RuleKey>();
         foreach (RuleOverride value in Overrides)
         {
+            if (available != null && !available(value.Key.Table)) continue;
             if (!current.TryGetValue(value.Key, out int now)) { conflicts.Add(value.Key); continue; }
             if (now == value.Value) continue;
             if (EditorValueRanges.PreserveFormation(this, value.Key, now)) { conflicts.Add(value.Key); continue; }
@@ -313,13 +340,13 @@ internal sealed class RuleProfileFile(string path)
     }
 
     internal RuleProfileRead Import(SettingsImportSource source, RuleProfile targetBaseline, string expectedStamp,
-        SettingsMigrationPolicy? policy = null, IReadOnlySet<RuleKey>? takeIncoming = null)
+        SettingsMigrationPolicy? policy = null, IReadOnlySet<RuleKey>? takeIncoming = null, Func<string, bool>? available = null)
     {
         if (Path.GetFullPath(path).Equals(source.PathName, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(L.Compatibility.MigrationUnsupported);
         using var sourceGuard = source.Guard();
         var current = Read();
         if (current.Stamp != expectedStamp || current.Profile is null || !current.Profile.SameAs(targetBaseline)) throw new IOException(L.Rules.ProfileMoved);
-        var migrated = SettingsMigration.PlanRules(source.Parse<RuleProfile>(), targetBaseline, policy).Resolve(takeIncoming);
+        var migrated = SettingsMigration.PlanRules(source.Parse<RuleProfile>(), targetBaseline, policy, available).Resolve(takeIncoming);
         source.Archive(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "settings-history"));
         return Save(migrated, expectedStamp, preservePrevious: true);
     }

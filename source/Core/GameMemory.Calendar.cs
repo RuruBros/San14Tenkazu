@@ -3,8 +3,7 @@ namespace San14Tenkazu;
 internal static partial class GameMemory
 {
     internal static bool SupportsCalendar(GameIdentity identity) =>
-        identity.Verified ||
-        GameCommandProfile.Find(identity)?.Functions.ContainsKey(0x333480) == true;
+        GameCommandProfile.Supports(identity, GameCommand.Calendar);
 
     private static void RequireCalendarLayout(GameIdentity identity, GameLayout layout)
     {

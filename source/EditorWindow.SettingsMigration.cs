@@ -3,6 +3,24 @@ namespace San14Tenkazu;
 internal sealed partial class EditorWindow
 {
     private PlateButton? rulesImportButton;
+    private RuleReadState VisibleRules() => new(ruleSnapshot, tacticRuleSnapshot, policyRuleSnapshot,
+        officeRuleSnapshot, rankRuleSnapshot, doctrineRuleSnapshot);
+
+    private static bool CanImportTable(GameIdentity identity, RuleReadState state, string table)
+    {
+        if (!state.Has(table)) return false;
+        var feature = table switch
+        {
+            "formation" => GameFeature.RuleTables, "tactic" => GameFeature.Tactics,
+            "policy" or "policyeffect" => GameFeature.Policies, "office" => GameFeature.Offices,
+            "rank" => GameFeature.Ranks, "doctrine" => GameFeature.Doctrines,
+            _ => throw new InvalidDataException(L.Rules.BadProfile)
+        };
+        return GameCapabilities.Inspect(identity, feature).CanAttempt;
+    }
+    private static HashSet<string> ImportTables(GameIdentity identity, RuleReadState state, RuleProfile baseline) =>
+        baseline.Catalogs!.Select(c => c.Table).Where(t => CanImportTable(identity, state, t)).ToHashSet();
+
     private void ImportRuntimeSettings(RuntimeRulesWindow window, GameIdentity identity)
     {
         if (busy || game != identity) return;
@@ -33,20 +51,20 @@ internal sealed partial class EditorWindow
             if(dialog.ShowDialog(this)!=true)return;
             try
             {
-                GameCapabilities.Require(identity,GameFeature.RuleTables);
+                var state = VisibleRules();
+                var tables = ImportTables(identity, state, baseline);
+                if (tables.Count == 0) throw new InvalidDataException(L.Rules.NotReady);
                 var source=SettingsImportSource.Read(dialog.FileName);
-                var plan = SettingsMigration.PlanRules(source.Parse<RuleProfile>(), baseline);
+                var plan = SettingsMigration.PlanRules(source.Parse<RuleProfile>(), baseline, available: tables.Contains);
                 HashSet<RuleKey>? selected = null;
                 if (plan.Conflicts.Length > 0 || plan.Unavailable.Length > 0)
                 {
-                    if (ruleSnapshot is null) return;
-                    var state = new RuleReadState(ruleSnapshot, tacticRuleSnapshot, policyRuleSnapshot,
-                        officeRuleSnapshot, rankRuleSnapshot, doctrineRuleSnapshot);
                     var choices = new RuleImportDialog(plan, state.Name) { Owner = this };
                     if (choices.ShowDialog() != true) return;
                     selected = choices.TakeIncoming;
                 }
                 else if (!Confirm(L.Compatibility.ImportConfirm, System.Windows.MessageBoxImage.Question, defaultNo: true)) return;
+                if (!state.SameStorage(VisibleRules())) throw new IOException(L.Rules.ProfileMoved);
                 SaveImportedRules(source, identity, baseline, kept.Stamp, selected);
             }
             catch(Exception error){ReportError(error);}
@@ -56,9 +74,10 @@ internal sealed partial class EditorWindow
     private void SaveImportedRules(SettingsImportSource source,GameIdentity identity,RuleProfile baseline,string stamp, IReadOnlySet<RuleKey>? selected)
     {
         if(busy||RulesPending||game!=identity||ruleKept?.Stamp!=stamp)throw new IOException(L.Rules.ProfileMoved);
-        GameCapabilities.Require(identity,GameFeature.RuleTables);
+        var tables = ImportTables(identity, VisibleRules(), baseline);
+        if (tables.Count == 0) throw new InvalidDataException(L.Rules.NotReady);
         ++ruleRevision;
-        ruleKept=WithRuleDataset(identity, () => RuleFileFor(identity).Import(source,baseline,stamp,takeIncoming: selected));
+        ruleKept=WithRuleDataset(identity, () => RuleFileFor(identity).Import(source,baseline,stamp,takeIncoming: selected, available: tables.Contains));
         FillLists();RefreshEditor();UpdateControls();AddLog(L.Compatibility.ImportSaved);
     }
 }

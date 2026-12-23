@@ -17,7 +17,7 @@ internal static partial class GameMemory
     internal static PreparedRevival PrepareRevival(GameIdentity identity, GameLayout layout, GameSnapshot data,
         OfficerRevival.Request request)
     {
-        return ReadOfficerCommand(identity, layout, OfficerListAddRva,
+        return ReadOfficerCommand(identity, layout, GameCommand.Revival,
             memory => PrepareRevival(memory, identity, layout, data, request));
     }
 
@@ -25,7 +25,7 @@ internal static partial class GameMemory
     internal static PreparedRevival PrepareRevival(IRecordMemory memory, GameIdentity identity, GameLayout layout,
         GameSnapshot data, OfficerRevival.Request request)
     {
-        if (!GameCommandProfile.Supports(identity, OfficerListAddRva)) throw new InvalidOperationException(L.Calls.WhyUnverified);
+        if (!GameCommandProfile.Supports(identity, GameCommand.Revival)) throw new InvalidOperationException(L.Calls.WhyUnverified);
         EditPlan plan = OfficerRevival.Plan(data, request);
         if (plan.Refused) throw new InvalidOperationException(plan.Refusal);
         OfficerRecord officer = data.OfficerById[request.Officer];
@@ -149,8 +149,8 @@ internal static partial class GameMemory
         OfficerRevival.Request request)
     {
         PreparedRevival prepared = PrepareRevival(identity, layout, data, request);
-        RequireOfficerCommand(identity, layout, OfficerListAddRva);
-        IntPtr handle = OpenCommandWrite(identity, OfficerListAddRva);
+        RequireOfficerCommand(identity, layout, GameCommand.Revival);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.Revival);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {

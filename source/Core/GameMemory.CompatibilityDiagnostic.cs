@@ -39,10 +39,11 @@ internal static class CompatibilityDiagnostic
                 if (c.Feature == GameFeature.AbilityData) evidence.Add(new("growth-curve", first.GrowthKnown, "recognized runtime growth curve"));
                 if (c.Feature is GameFeature.Seasons or GameFeature.Environment)
                 {
-                    var targets = c.Feature == GameFeature.Seasons ? GameBuildProfiles.Current.SeasonTargets : GameBuildProfiles.Current.EnvironmentTargets;
+                    var selected = GameBuildProfiles.FindNative(first.Identity);
+                    var targets = selected is null ? [] : c.Feature == GameFeature.Seasons ? selected.SeasonTargets : selected.EnvironmentTargets;
                     var engine = first.Engine.Where(e => targets.Any(t => t.Rva == e.Rva && t.Size == e.Size)).ToArray();
-                    evidence.Add(new("engine-code", engine.Length == targets.Length && engine.All(e => e.Original), "exact original bytes"));
-                    evidence.Add(new("engine-protection", engine.Length == targets.Length && engine.All(e => e.ExecutableReadOnly), "MEM_COMMIT/PAGE_EXECUTE_READ"));
+                    evidence.Add(new("engine-code", !targets.IsDefaultOrEmpty && engine.Length == targets.Length && targets.All(t => engine.Count(e => e.Rva == t.Rva && e.Size == t.Size && e.Original && t.Hash.Equals(e.ActualSha256, StringComparison.OrdinalIgnoreCase)) == 1), "exact original bytes"));
+                    evidence.Add(new("engine-protection", !targets.IsDefaultOrEmpty && engine.Length == targets.Length && engine.All(e => e.ExecutableReadOnly), "MEM_COMMIT/PAGE_EXECUTE_READ"));
                     // No native session is started: eligibility must never become a native execution certificate.
                 }
                 if (first.Tables.SingleOrDefault(t => t.Feature == c.Feature) is {} table)

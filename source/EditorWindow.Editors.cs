@@ -216,7 +216,7 @@ internal sealed partial class EditorWindow
             bool resume = retained && Equals(card.Target, target);
             if (retained && !resume && !Confirm(L.Apply.DiscardAndGoOn)) return false;
             if (!resume) open();
-            if (dataProfile) card.SetDataProfile(game?.DataProfile);
+            if (dataProfile) card.SetDataProfile(game?.DataProfile, unavailableFields);
             map.ShowEditor(card, origin);
             disconnectedEditors.Remove(card);
             if (resume) RefreshEditor();

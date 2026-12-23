@@ -19,7 +19,7 @@ internal static partial class GameMemory
     internal static PreparedCaptivity PrepareCaptivity(GameIdentity identity, GameLayout layout, GameSnapshot data,
         OfficerCaptivity.Request request)
     {
-        return ReadOfficerCommand(identity, layout, OfficerCaptureRva,
+        return ReadOfficerCommand(identity, layout, GameCommand.Captivity,
             memory => PrepareCaptivity(memory, identity, layout, data, request));
     }
 
@@ -27,7 +27,7 @@ internal static partial class GameMemory
     internal static PreparedCaptivity PrepareCaptivity(IRecordMemory memory, GameIdentity identity, GameLayout layout,
         GameSnapshot data, OfficerCaptivity.Request request)
     {
-        if (!GameCommandProfile.Supports(identity, OfficerCaptureRva)) throw new InvalidOperationException(L.Calls.WhyUnverified);
+        if (!GameCommandProfile.Supports(identity, GameCommand.Captivity)) throw new InvalidOperationException(L.Calls.WhyUnverified);
         EditPlan plan = OfficerCaptivity.Plan(data, request);
         if (plan.Refused) throw new InvalidOperationException(plan.Refusal);
         var guards = new List<TransferGuard>();
@@ -126,8 +126,8 @@ internal static partial class GameMemory
 
     internal static IReadOnlyList<string> ApplyCaptivity(GameIdentity identity, GameLayout layout, PreparedCaptivity prepared)
     {
-        RequireOfficerCommand(identity, layout, OfficerCaptureRva);
-        IntPtr handle = OpenCommandWrite(identity, OfficerCaptureRva);
+        RequireOfficerCommand(identity, layout, GameCommand.Captivity);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.Captivity);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {

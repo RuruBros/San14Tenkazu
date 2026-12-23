@@ -24,6 +24,7 @@ internal sealed partial class EditorWindow
     private async Task GoToTileAsync(int tile, string place)
     {
         if (busy || game is not { } identity || layout is not { } found || snapshot is null) return;
+        if (!GameCommandProfile.Supports(identity, GameCommand.Camera)) { status.Text = L.Calls.WhyUnverified; return; }
         // One game call at a time (writes call the game too): busy for the moment it takes.
         SetBusy(true, scanning: false);
         try

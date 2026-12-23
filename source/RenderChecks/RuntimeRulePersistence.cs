@@ -32,7 +32,7 @@ internal static partial class RenderChecks
         _ = W.Application.Current ?? new W.Application { ShutdownMode = W.ShutdownMode.OnExplicitShutdown };
         string storage = Path.Combine(output, "storage-" + Guid.NewGuid().ToString("N"));
         var file = new RuntimeRulePreferenceFile(Path.Combine(storage, "runtime-rules"));
-        var identity = new GameIdentity(111, DateTime.UtcNow, 0x140000000, "fixture", true, TestGame.Classes);
+        var identity = new GameIdentity(111, DateTime.UtcNow, 0x140000000, GameBuildFacts.ExeSha256, true, TestGame.Classes);
         var layout = new GameLayout(new(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0),0,0,0,0,0,0,0,0,[],[],0,0,0x1000);
         var wanted = new RuntimeRuleSettings(true, AbilityRuleMode.Growth200, true);
         RuntimeRuleSettings? actual = RuntimeRuleSettings.Original;
@@ -191,7 +191,7 @@ internal static partial class RenderChecks
                 scenario == "late-save");
             string folder = Path.Combine(storage, scenario);
             var file = new RuntimeRulePreferenceFile(Path.Combine(folder, "runtime-rules"));
-            var identity = new GameIdentity(333, DateTime.UtcNow, 0x140000000, "fixture", true, TestGame.Classes);
+            var identity = new GameIdentity(333, DateTime.UtcNow, 0x140000000, GameBuildFacts.ExeSha256, true, TestGame.Classes);
             var layout = new GameLayout(new(0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0),0,0,0,0,0,0,0,0,[],[],0,0,0x1000);
             byte[] stream = new byte[GameSaveFile.RecordSize];
             BitConverter.GetBytes((ushort)77).CopyTo(stream, GameSaveFile.IdStream);

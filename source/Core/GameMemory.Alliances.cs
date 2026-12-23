@@ -19,7 +19,7 @@ internal static partial class GameMemory
     private static void ValidateForceAgreementCalls(IntPtr handle, GameIdentity identity, IReadOnlyList<RecordEdit> edits)
     {
         if (!edits.Any(e => e.Changes.Any(c => ForceFields.IsAgreement(c.Field)))) return;
-        if (!GameCommandProfile.Supports(identity, AgreementSetRva))
+        if (!GameCommandProfile.Supports(identity, GameCommand.Alliance))
             throw new InvalidOperationException(L.Force.AllianceNotRun(L.Calls.WhyUnverified));
         foreach ((ulong rva, byte[] start) in new (ulong, byte[])[]
         {
@@ -77,7 +77,7 @@ internal static partial class GameMemory
         List<AgreementPair> pairs = AgreementPairs(layout.Forces, edits);
         if (pairs.Count == 0) return [];
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
-        IntPtr handle = OpenCommandWrite(identity, AgreementSetRva);
+        IntPtr handle = OpenCommandWrite(identity, GameCommand.Alliance);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {

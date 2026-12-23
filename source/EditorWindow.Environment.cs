@@ -30,6 +30,7 @@ internal sealed partial class EditorWindow
     }
     private void SelectEnvironmentProfile(GameIdentity identity)
     {
+        if (identity.ReadOnly) return;
         string name=GameBuildProfiles.FindNative(identity)==GameBuildProfiles.NovemberNative
             ? "settings-20261105.json" : "settings.json";
         string path=Path.Combine(seasonStorageRoot,"environment",name);
@@ -111,9 +112,9 @@ internal sealed partial class EditorWindow
         UpdateDeveloperControls();
 #endif
         map.SetEnvironment(environmentController is {} active?EnvironmentOverlay.From(active.Status):null);
-        environmentButton.IsEnabled=!seasonClosing&&!seasonDisconnecting;
+        environmentButton.IsEnabled=game?.ReadOnly!=true&&!seasonClosing&&!seasonDisconnecting;
         if(environmentMenu is not {} menu)return;
-        bool available=!environmentChanging&&!seasonStarting&&!seasonStopping&&!seasonClosing&&!seasonDisconnecting;
+        bool available=game?.ReadOnly!=true&&!environmentChanging&&!seasonStarting&&!seasonStopping&&!seasonClosing&&!seasonDisconnecting;
 #if LOCAL_DEVELOPER
         available=available&&developerRenderTrial is null;
 #endif
@@ -161,7 +162,7 @@ internal sealed partial class EditorWindow
 #if LOCAL_DEVELOPER
         if(developerRenderTrial is not null)return;
 #endif
-        if(environmentChanging||environmentChecking||runtimeRulesChecking||seasonStarting||seasonStopping||seasonClosing||seasonDisconnecting||busy||refreshing||layoutRecovering)return;
+        if(game?.ReadOnly==true||environmentChanging||environmentChecking||runtimeRulesChecking||seasonStarting||seasonStopping||seasonClosing||seasonDisconnecting||busy||refreshing||layoutRecovering)return;
         environmentChanging=true;SetBusy(true,scanning:false);
         try
         {

@@ -2,7 +2,7 @@ namespace San14Tenkazu.Tests;
 
 public sealed class RuntimeRulePreferenceTests
 {
-    private static GameIdentity Identity => new(123, new DateTime(2026, 10, 16, 0, 0, 0, DateTimeKind.Utc), 0x140000000, "fixture", true, TestGame.Classes);
+    private static GameIdentity Identity => new(123, new DateTime(2026, 10, 16, 0, 0, 0, DateTimeKind.Utc), 0x140000000, GameBuildFacts.ExeSha256, true, TestGame.Classes);
     [Fact]
     public void SettingsSurviveNewInstancesAndOriginalRestoreIsAlsoPersisted()
     {

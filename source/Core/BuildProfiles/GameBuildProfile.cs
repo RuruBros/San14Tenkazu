@@ -18,6 +18,7 @@ internal sealed class GameBuildProfile
     internal ImmutableArray<(ulong Rva, int Size, string Hash)> SeasonTargets { get; }
     internal ImmutableArray<(ulong Rva, int Size, string Hash)> EnvironmentTargets { get; }
     internal ulong WorldPointerRva { get; }
+    internal GameDataLayout Layout { get; }
     internal ulong SceneManagerRva { get; }
     internal ulong SceneDriverClassRva { get; }
     internal ulong UpdateRva { get; }
@@ -41,6 +42,7 @@ internal sealed class GameBuildProfile
         SeasonTargets = Targets("Season"); EnvironmentTargets = Targets("Environment");
         ulong Fact(string group, string name) => root.GetProperty("groups").GetProperty(group).GetProperty(name).GetProperty("value").GetUInt64();
         WorldPointerRva = Fact("Memory", "BasePointerRva");
+        Layout = GameDataLayout.Resolve(LayoutId, root.GetProperty("groups").GetProperty("Memory"));
         SceneManagerRva = Fact("Scene", "ManagerRva");
         SceneDriverClassRva = Fact("Scene", "DriverClassRva");
         UpdateRva = Fact("Engine", "UpdateRva");
@@ -78,7 +80,7 @@ internal sealed class GameBuildProfile
 }
 
 internal sealed record GameDataProfile(string ExeSha256, ulong WorldPointerRva, GameSessionLayout Session,
-    ImmutableDictionary<FieldDef, GameDataGuard> Fields, GameAbilityTable? AbilityTable, ImmutableArray<GameDataGuard> RuleGuards,
+    ImmutableDictionary<FieldDef, GameDataGuard> Fields, GameAbilityTable? AbilityTable, GameRuleTableProfile RuleGuards, GameDataLayout Layout,
     ulong MilitaryCapsRva = 0, ulong PlayRecordRva = 0)
 {
     internal bool Supports(FieldDef field) => Fields.ContainsKey(field);
@@ -98,12 +100,12 @@ internal static class GameBuildProfiles
 {
     internal static GameBuildProfile Current { get; } = new("BuildProfiles.current.json", GameBuildFacts.Sha256);
     internal static GameBuildProfile NovemberNative { get; } = new("BuildProfiles.november2026.json", GameNativeFactsNovember2026.Sha256);
-    private static readonly ImmutableArray<GameBuildProfile> supported = [Current];
+
     private static readonly GameDataGuard NovemberAbilityGain = new(0x2BC0D0, 832,
         "45990E4FB792CC27DFAC9C405E43C405F8CD480F3FCF1C3EE54E430D7A3B639B");
     // Data editors and Native features have independent admission evidence.
     private static readonly GameDataProfile November2026 = new(
-        GameNativeFactsNovember2026.ExeSha256, 0x2780F60,
+        NovemberNative.ExeSha256, NovemberNative.WorldPointerRva,
         new(0x1B65100, 0x110B4, "488D054540B5014883C4305BC3", 0x5726F0,
             0x1400A90, 0x1400A18, 0x13E7E98, 0x13D9950), NovemberDataFields(),
         new(0x2780F50, 0x13AAC18,
@@ -111,7 +113,7 @@ internal static class GameBuildProfiles
             new(0x337C40, 8, "321A4B0FA6980C861E4B32D06CACB50AF70A7C9B2F75EF9E693FB4EDDC0CB65E"),
             new(0x2442F0, 16, "C39BF7CCE4F8CE7DD01076A9512ADBB722B177E4BFFC3FCA112DE3FAB8BCDA7D"),
             NovemberAbilityGain
-        ]), GameRuleTableProfile.NovemberGuards, MilitaryCapsRva: 0x1A4B3B8, PlayRecordRva: 0x2787B00);
+        ]), GameRuleTableProfile.NovemberGuards, NovemberNative.Layout, MilitaryCapsRva: 0x1A4B3B8, PlayRecordRva: 0x2787B00);
 
     private static ImmutableDictionary<FieldDef, GameDataGuard> NovemberDataFields()
     {
@@ -182,13 +184,23 @@ internal static class GameBuildProfiles
             [PlayRecordFields.Unlocks1, PlayRecordFields.Unlocks2, PlayRecordFields.Changed]);
         return fields.ToImmutable();
     }
-    internal static GameBuildProfile? Find(string? exeSha256) => supported.SingleOrDefault(p => string.Equals(exeSha256, p.ExeSha256, StringComparison.OrdinalIgnoreCase));
-    internal static GameDataProfile? FindData(string? exeSha256) =>
-        string.Equals(exeSha256, November2026.ExeSha256, StringComparison.OrdinalIgnoreCase) ? November2026 : null;
+    // Select the executable once. A read-only layout match never registers an executable.
+    private static readonly GameEdition OriginalEdition = new(Current, GameSessionReader.Original, null);
+    private static readonly GameEdition NovemberEdition = new(NovemberNative, November2026.Session, November2026);
+    internal static readonly ImmutableArray<GameEdition> Editions = [OriginalEdition, NovemberEdition];
+    internal static GameEdition? Registered(string? hash)
+    {
+        foreach (var edition in Editions)
+            if (string.Equals(hash, edition.Native.ExeSha256, StringComparison.OrdinalIgnoreCase)) return edition;
+        return null;
+    }
+
+    internal static GameBuildProfile? Find(string? exeSha256) =>
+        Registered(exeSha256) is { Data: null } edition ? edition.Native : null;
+    internal static GameDataProfile? FindData(string? exeSha256) => Registered(exeSha256)?.Data;
     internal static GameBuildProfile Require(GameIdentity identity) => identity.Verified && Find(identity.ExeHash) is { } profile
         ? profile : throw new InvalidDataException("A registered verified game build profile is required");
-    internal static GameBuildProfile? FindNative(GameIdentity identity) => identity.Verified ? Find(identity.ExeHash)
-        : string.Equals(identity.ExeHash, NovemberNative.ExeSha256, StringComparison.OrdinalIgnoreCase) ? NovemberNative : null;
+    internal static GameBuildProfile? FindNative(GameIdentity identity) => identity.Edition?.Native;
     internal static GameBuildProfile RequireNative(GameIdentity identity) => FindNative(identity)
         ?? throw new InvalidDataException("A registered Native game build profile is required");
 }

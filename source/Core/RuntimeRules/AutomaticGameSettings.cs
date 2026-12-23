@@ -34,13 +34,17 @@ internal sealed class AutomaticGameSettings(AutomaticGameAccess access)
         if (observed is not { } identity) return new(null, AutomaticGamePhase.Absent);
         if (!RuntimeRuleBuildProfile.Supports(identity))
         {
-            if (identity.DataProfile is null) return new(identity, AutomaticGamePhase.Unsupported);
+            if (identity.Verified && identity.Edition is null)
+                throw new InvalidDataException(L.RuntimeErrors.PreferenceBuildChanged);
+            if (identity.SessionLayout is null) return new(identity, AutomaticGamePhase.Unsupported);
             var readOnlySession = access.Session?.Invoke(identity);
             if (readOnlySession is not { IsPlaying: true }) return new(identity, AutomaticGamePhase.SessionWaiting, readOnlySession);
             return new(identity, access.DataReady(identity) ? AutomaticGamePhase.Connect : AutomaticGamePhase.Starting, readOnlySession);
         }
         var preference = preferenceFor(identity);
         preference?.CheckBuild(identity.ExeHash);
+        // A saved option held back for this build must not prevent a basic connection.
+        if (preference != null && identity.Modules?.Allows(preference.Settings) != true) preference = null;
         var session = access.Session?.Invoke(identity);
         AutomaticGameObservation Ready() => new(identity,
             session is { IsPlaying: false } ? AutomaticGamePhase.SessionWaiting : AutomaticGamePhase.Connect, session);
