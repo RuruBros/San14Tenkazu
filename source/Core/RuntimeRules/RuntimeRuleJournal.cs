@@ -17,11 +17,25 @@ internal sealed record RuntimeRuleReceipt(int ProcessId, DateTime StartTimeUtc, 
 
 internal sealed class RuntimeRuleJournal(string path)
 {
+#if LOCAL_DEVELOPER
+    // A process-local rollback record is separate from a verification receipt.
+    // Never adopt an unprotected journal as authority on an unknown build.
+    internal bool Scoped { get; init; }
+#endif
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
-    internal RuntimeRuleReceipt? Read() => File.Exists(path)
-        ? JsonSerializer.Deserialize<RuntimeRuleReceipt>(File.ReadAllText(path), Json) ?? throw new InvalidDataException(L.RuntimeErrors.EmptyRecoveryRecord) : null;
+    internal RuntimeRuleReceipt? Read()
+    {
+#if LOCAL_DEVELOPER
+        if (Scoped) return GameMemory.AdvancedPermit.ReadRuntimeOwner(path);
+#endif
+        return File.Exists(path)
+            ? JsonSerializer.Deserialize<RuntimeRuleReceipt>(File.ReadAllText(path), Json) ?? throw new InvalidDataException(L.RuntimeErrors.EmptyRecoveryRecord) : null;
+    }
     internal void Save(RuntimeRuleReceipt receipt)
     {
+#if LOCAL_DEVELOPER
+        if (Scoped) { GameMemory.AdvancedPermit.RecordRuntimeOwner(path, receipt); return; }
+#endif
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

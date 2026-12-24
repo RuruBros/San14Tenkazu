@@ -68,6 +68,13 @@ internal static partial class GameMemory
     // that the located save still holds.
     private static void RequireRuntimeAccess(GameIdentity identity)
     {
+        if (identity.HasPermit(AdvancedTrial.Runtime))
+        {
+            GameCapabilities.Require(identity, GameFeature.RuntimeTraits);
+            GameCapabilities.Require(identity, GameFeature.RuntimeAbilities);
+            GameCapabilities.Require(identity, GameFeature.TraitList);
+            return;
+        }
         if (identity.Modules is not { Patches.IsEmpty: false } modules)
             throw new InvalidDataException(L.Compatibility.Unavailable);
         foreach (var feature in modules.Patches) GameCapabilities.Require(identity, feature);
@@ -148,15 +155,29 @@ internal static partial class GameMemory
     private static RuntimeRuleApplyCounts? ApplyRuntimeRulesCore(GameIdentity identity, RuntimeRuleSettings wanted, string journalPath, bool convertExperience, bool reapply, bool beforeLoad, bool requireNoData = false)
     {
         wanted.Validate();
+        var permit = identity.Permit;
+        if (permit is not null && (permit.Testing || !identity.HasPermit(AdvancedTrial.Runtime) ||
+            beforeLoad || reapply || convertExperience || permit.Restoring && wanted != RuntimeRuleSettings.Original ||
+            identity.DataProfile?.Scope is not { } scope || FindGame() != scope.Reader ||
+            !permit.Restoring && identity.DataProfile.AbilityTable is null))
+            throw new InvalidOperationException(L.Compatibility.Unavailable);
         if (!RuntimeRuleBuildProfile.Supports(identity) || !IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         RequireRuntimeFeatures(identity, wanted);
         var profile = RuntimeRuleBuildProfile.Find(identity);
         var traits = profile?.Traits;
         lock (RuntimeRuleLock)
         {
-            var journal = new RuntimeRuleJournal(journalPath);
+            var journal = new RuntimeRuleJournal(journalPath)
+            {
+#if LOCAL_DEVELOPER
+                Scoped = permit is not null
+#endif
+            };
             var receipt = journal.Read();
             var previous = receipt?.ExpectedFor(identity) ?? RuntimeRuleSettings.Original;
+            if (permit is not null && (receipt is not null && !receipt.Owns(identity) ||
+                permit.Restoring && previous == RuntimeRuleSettings.Original))
+                throw new InvalidOperationException(L.RuntimeErrors.TraitOwnershipChanged);
             // A fully verified original state can be reapplied after a reset. Unknown/partial
             // states still fail verification, and prepared recovery receipts are never adopted.
             if (reapply && ReadRuntimeRules(identity) == RuntimeRuleSettings.Original) previous = RuntimeRuleSettings.Original;
@@ -165,7 +186,7 @@ internal static partial class GameMemory
             GameLayout? layout = beforeLoad ? null : ReadCurrentLayout(identity);
             if (!beforeLoad && ReadPace(identity, layout!) != GamePace.Paused) throw new InvalidOperationException(L.RuntimeErrors.PauseRequired);
             // Located before the freeze (file reads); every record is matched again under it before any write.
-            GameSaveOfficers? save = !beforeLoad && (wanted.Traits9 || wanted.Expanded) ? FindLoadedSave(identity, layout!) : null;
+            GameSaveOfficers? save = permit is null && !beforeLoad && (wanted.Traits9 || wanted.Expanded) ? FindLoadedSave(identity, layout!) : null;
             const uint access = ProcessQueryInformation | ProcessVmRead | ProcessVmWrite | ProcessVmOperation | 0x0800;
             IntPtr handle = profile is null ? OpenGameWrite(access, identity) : OpenProcess(access, false, identity.ProcessId);
             if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
@@ -184,6 +205,20 @@ internal static partial class GameMemory
                 RuntimeRulePatches.VerifyFull(memory.Read, identity.ModuleBase, previous, profile);
                 VerifyTraitList(memory, identity, profile, listAllocation, previous, wanted);
                 var current = layout is null ? null : ValidateRuleLayout(identity, layout);
+                if (permit is not null)
+                {
+                    var snapshot = ReadSnapshot(identity, current!);
+                    permit.RequireCurrent(identity, current!, snapshot.Session);
+                    // An active patch may have disqualified the base reader's stock
+                    // curve. Verify the owned, normalized curve under the same freeze.
+                    bool curve = snapshot.OriginalAbilityTableVerified || permit.Restoring &&
+                        CompatibilityReview.Reference(identity.DataProfile!.Scope!.Reader)?.AbilityTable is { } original &&
+                        ReadOriginalAbilityTable(memory.Read, identity.ModuleBase, original, profile, previous);
+                    if (!curve || snapshot.RuntimeRules != previous ||
+                        (permit.Restoring ? snapshot.PlayerForce <= 0 : snapshot.ActivePlayer is null) || snapshot.Date is null)
+                        throw new InvalidDataException(L.Compatibility.Unavailable);
+                    permit.RequireCode(handle, previous, listAllocation);
+                }
                 if (listAllocation != 0) ProtectRuntimeTraitList(handle, listAllocation);
                 var writes = RuntimeRulePatches.Plan(identity.ModuleBase, previous, wanted, profile);
                 if (profile is not null)
@@ -194,8 +229,11 @@ internal static partial class GameMemory
                         throw new InvalidDataException(L.Compatibility.CurveUnknown);
                 }
                 if (save is not null && save.Officers.Length != current!.OfficerCount) save = null;
-                var (conversions, restorations, traitRestorations) = PlanOfficerUpdates(memory, identity, current,
-                    journalPath, save, previous, wanted, reapply, convertExperience, writes);
+                // Session verification covers patch transactions only. It cannot
+                // authorize conversions, loading save data or officer edits.
+                var (conversions, restorations, traitRestorations) = permit is not null ? (0, 0, 0) :
+                    PlanOfficerUpdates(memory, identity, current,
+                        journalPath, save, previous, wanted, reapply, convertExperience, writes);
                 if (wanted.TraitList9 && listAllocation == 0)
                 {
                     var columns = (traits?.Layout ?? RuntimeTraitList.Definition).Columns;

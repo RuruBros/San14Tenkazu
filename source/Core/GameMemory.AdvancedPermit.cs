@@ -50,6 +50,9 @@ internal static partial class GameMemory
         internal void RequireCode(IntPtr handle, RuntimeRuleSettings? owned = null, ulong allocation = 0)
         {
             if (revoked) throw new InvalidOperationException(L.Compatibility.Unavailable);
+#if LOCAL_DEVELOPER
+            if (Restoring) return;
+#endif
             throw new InvalidOperationException(L.Compatibility.Unavailable);
         }
     }

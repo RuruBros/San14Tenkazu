@@ -149,7 +149,8 @@ internal static partial class GameMemory
             if (FindGame() != scope.Reader) throw new InvalidOperationException(L.Errors.ProcessChanged);
         }
         // Rule-only approvals do not confer general field write permission.
-        GameCapabilities.Require(identity, scope is not null && rule.HasValue ? rule.Value : GameFeature.DataWrite);
+        GameCapabilities.Require(identity, identity.Permit is { Restoring: true } && identity.HasPermit(AdvancedTrial.Extension)
+            ? GameFeature.AiTrees : scope is not null && rule.HasValue ? rule.Value : GameFeature.DataWrite);
         lock (RuntimeRuleLock)
         {
             if (!layout.SameStorage(ReadCurrentLayout(identity))) throw new InvalidOperationException(L.Errors.StateMoved);
@@ -161,7 +162,16 @@ internal static partial class GameMemory
             {
                 using var freeze = RuntimeProcessFreeze.Acquire(handle, identity.ProcessId, executingRanges ?? []);
                 if (!layout.SameStorage(ReadCurrentLayout(identity))) throw new InvalidOperationException(L.Errors.StateMoved);
-                return action(handle, ReadSnapshot(identity, layout));
+                var snapshot = ReadSnapshot(identity, layout);
+                if (identity.Permit is { } permit)
+                {
+                    permit.RequireCurrent(identity, layout, snapshot.Session);
+                    permit.RequireTestState(snapshot);
+                    if ((permit.Restoring ? snapshot.PlayerForce <= 0 : snapshot.ActivePlayer is null) || snapshot.Date is null)
+                        throw new InvalidOperationException(L.Errors.StateMoved);
+                    permit.RequireCode(handle);
+                }
+                return action(handle, snapshot);
             }
             finally { CloseHandle(handle); }
         }
