@@ -6,7 +6,7 @@ internal sealed class WriteRecoveryException(Exception failure, IReadOnlyList<Ex
 
 internal static partial class GameMemory
 {
-    private sealed class WriteRecovery(IRecordMemory memory, GameClasses classes)
+    private sealed class WriteRecovery(IRecordMemory memory, GameClasses classes, Action? beforeChange = null)
     {
         private sealed class Entry(RecordEdit record, FieldDef field, byte[] before, byte[] replacement,
             IReadOnlyList<FieldDef> guards)
@@ -26,6 +26,7 @@ internal static partial class GameMemory
         {
             byte[] replacement = change.Field.Encode(change.Value);
             var entry = new Entry(record, change.Field, working, replacement, guards ?? []);
+            if (entries.Count == 0) beforeChange?.Invoke();
             entries.Add(entry); // A failed WriteProcessMemory can have written a prefix.
             memory.Write(entry.Address, replacement);
             entry.Completed = true;

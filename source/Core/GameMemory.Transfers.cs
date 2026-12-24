@@ -304,7 +304,7 @@ internal static partial class GameMemory
     }
 
     internal static IReadOnlyList<string> ApplyTransfer(GameIdentity identity, GameLayout layout, GameSnapshot data,
-        OfficerRecord officer, Transfer kind, int home, EditPlan plan)
+        OfficerRecord officer, Transfer kind, int home, EditPlan plan, Action? beforeChange = null)
     {
         // Repeat the read-only route check after confirmation, immediately before arming the native frame.
         PreparedTransfer prepared = PrepareTransfer(identity, layout, data, officer, kind, home, plan);
@@ -319,7 +319,8 @@ internal static partial class GameMemory
             byte[] body = prepared.Body;
             (string? why, int result) = RunOnFrame(handle, identity, _ => new(CommandAt(identity, 0x240CB0),
                 CommandStart(identity, 0x240CB0, TransferStarts[0x240CB0]), 0, 0, [],
-                NeedsPlayer: false, After: functions, Body: body), codePages: Math.Max(8, (body.Length + 0x400 + StubPage - 1) / StubPage));
+                NeedsPlayer: false, After: functions, Body: body), codePages: Math.Max(8, (body.Length + 0x400 + StubPage - 1) / StubPage),
+                beforeChange: beforeChange);
             if (why is not null) throw new InvalidOperationException(L.Transfers.ExecutionUnconfirmed(why));
             if (result != 1) throw new InvalidOperationException(L.Transfers.WriteStateChanged);
             byte[] fresh = ReadBytes(handle, officer.Address, officer.Data.Length);

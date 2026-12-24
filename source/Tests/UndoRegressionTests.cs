@@ -6,6 +6,34 @@ public sealed class UndoRegressionTests
         GameNativeFactsNovember2026.ExeSha256, false, TestGame.Classes);
 
     [Fact]
+    public void FirstWriteBoundaryFollowsValidationAndRunsOnlyOnce()
+    {
+        var data = new TestGame().Build();
+        var city = data.Cities[1];
+        var memory = new FakeMemory(data);
+        var edit = new RecordEdit(RecordKind.City, city.Address, city.Data, "city",
+            [new(CityFields.Gold, 200), new(CityFields.Food, 500)]);
+        int calls = 0;
+        void Begin()
+        {
+            Assert.Equal(city.Data, memory[city.Address]);
+            calls++;
+        }
+        GameMemory.ApplyTracked(memory, TestGame.Classes, [], beforeChange: Begin);
+        memory.Remove(city.Address);
+        Assert.Throws<System.ComponentModel.Win32Exception>(() =>
+            GameMemory.ApplyTracked(memory, TestGame.Classes, [edit], beforeChange: Begin));
+        Assert.Equal(0, calls);
+        memory = new FakeMemory(data);
+        Assert.Throws<OperationCanceledException>(() => GameMemory.ApplyTracked(memory, TestGame.Classes, [edit],
+            beforeChange: () => throw new OperationCanceledException()));
+        Assert.Equal(city.Data, memory[city.Address]);
+        GameMemory.ApplyTracked(memory, TestGame.Classes, [edit], beforeChange: Begin);
+        Assert.Equal(1, calls);
+        Assert.Equal(500, CityFields.Food.Read(memory[city.Address]!));
+    }
+
+    [Fact]
     public void UndoUsesTheValueActuallyOverwritten()
     {
         var data = new TestGame().Build();

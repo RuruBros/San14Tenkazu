@@ -128,7 +128,8 @@ internal static partial class GameMemory
         return new(request, officer, target, place, plan, guards, changes);
     }
 
-    internal static IReadOnlyList<string> ApplyCaptivity(GameIdentity identity, GameLayout layout, PreparedCaptivity prepared)
+    internal static IReadOnlyList<string> ApplyCaptivity(GameIdentity identity, GameLayout layout, PreparedCaptivity prepared,
+        Action? beforeChange = null)
     {
         RequireOfficerCommand(identity, layout, GameCommand.Captivity);
         IntPtr handle = OpenCommandWrite(identity, GameCommand.Captivity);
@@ -138,7 +139,7 @@ internal static partial class GameMemory
             byte[] body = prepared.Body;
             (string? why, int result) = RunOnFrame(handle, identity, _ => new(CommandAt(identity, OfficerCaptureRva),
                 CommandStart(identity, OfficerCaptureRva, OfficerCaptureStart), 0, 0, [], NeedsPlayer: false, Body: body),
-                codePages: (body.Length + 0x400 + StubPage - 1) / StubPage);
+                codePages: (body.Length + 0x400 + StubPage - 1) / StubPage, beforeChange: beforeChange);
             if (why is not null) throw new InvalidOperationException(L.Transfers.ExecutionUnconfirmed(why));
             if (result != 1) throw new InvalidOperationException(L.Transfers.WriteStateChanged);
             byte[] fresh = ReadBytes(handle, prepared.Officer.Address, prepared.Officer.Data.Length);

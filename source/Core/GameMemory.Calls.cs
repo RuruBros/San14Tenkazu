@@ -130,13 +130,15 @@ internal static partial class GameMemory
     // Runs the call once on the game's next frame; `call` is given where the stub's data page is. Why is null when it
     // ran (Result is its eax); otherwise it says why not.
     private static (string? Why, int Result) RunOnFrame(IntPtr handle, GameIdentity identity, Func<ulong, FrameCall> call,
-        int codePages = 1, CameraCallBuild? camera = null)
+        int codePages = 1, CameraCallBuild? camera = null, Action? beforeChange = null)
     {
-        FrameDispatchGate.Wait();try{return RunOnFrameLocked(handle,identity,call,codePages,camera);}finally{FrameDispatchGate.Release();}
+        FrameDispatchGate.Wait();
+        try { return RunOnFrameLocked(handle, identity, call, codePages, camera, beforeChange); }
+        finally { FrameDispatchGate.Release(); }
     }
     internal static readonly SemaphoreSlim FrameDispatchGate=new(1);
     private static (string? Why, int Result) RunOnFrameLocked(IntPtr handle, GameIdentity identity, Func<ulong, FrameCall> call,
-        int codePages, CameraCallBuild? camera)
+        int codePages, CameraCallBuild? camera, Action? beforeChange = null)
     {
         var commands = GameCommandProfile.Find(identity);
         if (camera is null && commands is null && (!identity.Verified || !GameCapabilities.Inspect(identity,GameFeature.GameCalls).CanAttempt))
@@ -197,6 +199,15 @@ internal static partial class GameMemory
             if (camera?.Check(handle, identity) is { } changed) return (changed, 0);
             if (ReadPointers(handle, slot, 1)[0] != update || !IsSameGame(identity) ||
                 RequirePlayingSession(identity).Entries[2].Address != session!.Entries[2].Address)
+                return (L.Calls.WhyCode, 0);
+        }
+        // Until publication the private staging pages cannot run. A rejected
+        // route, failed code check or cancelled preflight leaves prior evidence intact.
+        if (beforeChange is not null)
+        {
+            beforeChange();
+            if (ReadPointers(handle, slot, 1)[0] != update || !IsSameGame(identity) ||
+                native is not null && RequirePlayingSession(identity).Entries[2].Address != session!.Entries[2].Address)
                 return (L.Calls.WhyCode, 0);
         }
         if (!VirtualProtectEx(handle, (IntPtr)unchecked((long)slot), (UIntPtr)8, PageReadWrite, out uint slotProtect))
@@ -264,7 +275,7 @@ internal static partial class GameMemory
     // Has force `from` surrender to force `to` through the edit mode's 세력 항복 on the game's next frame. Both are
     // forces with a ruler (not tribes) and `from` is not the player's; the game checks that too. Throws when it was
     // not done; the game's change cannot be undone by the editor.
-    internal static void SurrenderForce(GameIdentity identity, GameLayout layout, ForceSurrenders.Request request)
+    internal static void SurrenderForce(GameIdentity identity, GameLayout layout, ForceSurrenders.Request request, Action? beforeChange = null)
     {
         int from = request.From, to = request.To;
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
@@ -294,7 +305,7 @@ internal static partial class GameMemory
                 BitConverter.TryWriteBytes(args.AsSpan(Event + 0x10), toRuler);
                 return new FrameCall(CommandAt(identity, SurrenderRva), CommandStart(identity, SurrenderRva, SurrenderStart),
                     0, data + StubArgs, args, NeedsPlayer: false);
-            });
+            }, beforeChange: beforeChange);
             if (why is not null) throw new InvalidOperationException(L.Surrender.NotRun(why));
             if (result == 0) throw new InvalidOperationException(L.Surrender.Refused);
             if (BitConverter.ToUInt16(ReadBytes(handle, layout.Forces[from] + 0x10, 2)) == fromRuler)
@@ -308,7 +319,8 @@ internal static partial class GameMemory
     // game looks the base up by its ID among its bases and falls back to the first one when none has it, and takes an
     // officer it does not find for none (which empties a base), so both are checked here. Throws when it was not run;
     // the game's change cannot be undone by the editor.
-    internal static void GiveBase(GameIdentity identity, GameLayout layout, int baseId, ulong baseAddress, int ruler, ulong rulerAddress)
+    internal static void GiveBase(GameIdentity identity, GameLayout layout, int baseId, ulong baseAddress, int ruler, ulong rulerAddress,
+        Action? beforeChange = null)
     {
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         bool city = baseId is >= 1 and <= TribeLast;
@@ -339,7 +351,7 @@ internal static partial class GameMemory
                 BitConverter.TryWriteBytes(args.AsSpan(Event + 0x10), ruler);
                 return new FrameCall(CommandAt(identity, GiveBaseRva), CommandStart(identity, GiveBaseRva, GiveBaseStart),
                     0, data + StubArgs, args, NeedsPlayer: false);
-            });
+            }, beforeChange: beforeChange);
             if (why is not null) throw new InvalidOperationException(L.Give.NotRun(why));
         }
         finally { CloseHandle(handle); }

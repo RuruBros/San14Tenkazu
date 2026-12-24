@@ -168,7 +168,8 @@ internal static partial class GameMemory
     }
 
     private static WriteResult ApplyProfiledEdits(IntPtr handle, GameIdentity identity, GameDataProfile profile,
-        GameLayout layout, GameSnapshot data, IReadOnlyList<RecordEdit> edits, IRecordMemory? memory = null, RuntimeRulePreferenceFile? preferences = null)
+        GameLayout layout, GameSnapshot data, IReadOnlyList<RecordEdit> edits, IRecordMemory? memory = null,
+        RuntimeRulePreferenceFile? preferences = null, Action? beforeChange = null)
     {
         ProfiledEdits.RequireFields(profile, edits);
         ValidateForceAgreementCalls(handle, identity, edits);
@@ -205,7 +206,7 @@ internal static partial class GameMemory
             if (data.Session?.Entries[2].Address != after.Entries[2].Address)
                 throw new InvalidOperationException(L.Errors.StateMoved);
             RequireSnapshotRoot(handle, identity, layout, profile, after);
-        });
+        }, beforeChange);
     }
 
     private static void RequireEditPage(IntPtr handle, ulong address, int length, uint protection, ulong allocation = 0)

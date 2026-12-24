@@ -18,7 +18,8 @@ internal static partial class GameMemory
 
     // Only the verified game's native creation performs the lifecycle. No raw-field
     // fallback, renderer suppression or synthetic force/corps records are used here.
-    internal static GameSnapshot MakeCityIndependent(GameIdentity identity, GameLayout layout, CityIndependence.Request request)
+    internal static GameSnapshot MakeCityIndependent(GameIdentity identity, GameLayout layout, CityIndependence.Request request,
+        Action? beforeChange = null)
     {
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         if (!SupportsIndependence(identity)) throw new InvalidOperationException(L.Independence.NotRun(L.Calls.WhyUnverified));
@@ -38,7 +39,7 @@ internal static partial class GameMemory
                 (string? explicitWhy, int explicitResult) = RunOnFrame(handle, identity, _ => new FrameCall(
                     CommandAt(identity, NewForceBodyRva), CommandStart(identity, NewForceBodyRva, NewForceBodyStart),
                     0, 0, [], NeedsPlayer: false, After: validators, Body: body),
-                    codePages: (body.Length + 0x400 + StubPage - 1) / StubPage);
+                    codePages: (body.Length + 0x400 + StubPage - 1) / StubPage, beforeChange: beforeChange);
                 if (explicitWhy is not null) throw new InvalidOperationException(L.Independence.NotRun(explicitWhy));
                 if (explicitResult == 0) throw new InvalidOperationException(L.Independence.Changed);
             }
@@ -60,7 +61,7 @@ internal static partial class GameMemory
                     throw new InvalidOperationException(L.Independence.NoCorps);
                 (string? why, int result) = RunOnFrame(handle, identity, data => new FrameCall(CommandAt(identity, NewForceForEditRva),
                     CommandStart(identity, NewForceForEditRva, NewForceForEditStart), 0, data + StubArgs,
-                    IndependenceArgs(data, request.Governor, request.City), NeedsPlayer: false));
+                    IndependenceArgs(data, request.Governor, request.City), NeedsPlayer: false), beforeChange: beforeChange);
                 if (why is not null) throw new InvalidOperationException(L.Independence.NotRun(why));
                 if (result == 0) throw new InvalidOperationException(L.Independence.Refused);
             }

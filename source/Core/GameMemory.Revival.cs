@@ -146,7 +146,7 @@ internal static partial class GameMemory
     }
 
     internal static IReadOnlyList<string> ApplyRevival(GameIdentity identity, GameLayout layout, GameSnapshot data,
-        OfficerRevival.Request request)
+        OfficerRevival.Request request, Action? beforeChange = null)
     {
         PreparedRevival prepared = PrepareRevival(identity, layout, data, request);
         RequireOfficerCommand(identity, layout, GameCommand.Revival);
@@ -159,7 +159,8 @@ internal static partial class GameMemory
                 : [new(new(CommandAt(identity, 0x2341F0), 0, 0), [])];
             (string? why, int result) = RunOnFrame(handle, identity, _ => new(CommandAt(identity, OfficerListAddRva),
                 CommandStart(identity, OfficerListAddRva, OfficerListAddStart), 0, 0, [],
-                NeedsPlayer: false, After: validators, Body: body), codePages: (body.Length + 0x400 + StubPage - 1) / StubPage);
+                NeedsPlayer: false, After: validators, Body: body), codePages: (body.Length + 0x400 + StubPage - 1) / StubPage,
+                beforeChange: beforeChange);
             if (why is not null) throw new InvalidOperationException(L.Transfers.ExecutionUnconfirmed(why));
             if (result != 1) throw new InvalidOperationException(L.Transfers.WriteStateChanged);
             var memory = new ProcessMemory(handle);

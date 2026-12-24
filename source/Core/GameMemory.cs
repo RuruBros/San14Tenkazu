@@ -1075,7 +1075,7 @@ internal static partial class GameMemory
 
     // Persist deletion evidence only after validation, still inside the write's rollback boundary.
     internal static WriteResult ApplyWithHistory(IRecordMemory memory, GameIdentity identity, IReadOnlyList<RecordEdit> edits,
-        GameLayout? storage, RuntimeRulePreferenceFile? preferences, Action validate)
+        GameLayout? storage, RuntimeRulePreferenceFile? preferences, Action validate, Action? beforeChange = null)
     {
         var history = storage is not null && preferences is not null && edits.Any(e => e.Kind == RecordKind.Officer)
             ? new SaveRestoreEdits(SaveRestoreEdits.PathFor(preferences.For(identity).ReceiptPath(identity)), identity, storage) : null;
@@ -1083,16 +1083,17 @@ internal static partial class GameMemory
         {
             validate();
             history?.Record(memory, edits);
-        });
+        }, beforeChange);
     }
 
     internal sealed record WriteResult(IReadOnlyList<string> Overwritten, IReadOnlyList<RecordEdit> Written);
     internal static IReadOnlyList<string> Apply(IRecordMemory memory, GameClasses classes, IReadOnlyList<RecordEdit> edits, Action? commit = null) =>
         ApplyTracked(memory, classes, edits, commit).Overwritten;
 
-    internal static WriteResult ApplyTracked(IRecordMemory memory, GameClasses classes, IReadOnlyList<RecordEdit> edits, Action? commit = null)
+    internal static WriteResult ApplyTracked(IRecordMemory memory, GameClasses classes, IReadOnlyList<RecordEdit> edits,
+        Action? commit = null, Action? beforeChange = null)
     {
-        var undo = new WriteRecovery(memory, classes);
+        var undo = new WriteRecovery(memory, classes, beforeChange);
         var originals = new Dictionary<ulong, byte[]>();
         var written = new HashSet<ulong>();   // fields this call has written: a later edit of the record finds them changed
         var overwritten = new List<string>();
@@ -1191,7 +1192,7 @@ internal static partial class GameMemory
     // game run its own switch to end it (GameMemory.Calls.cs), which clears the demo flag and puts the force back on
     // its screen; where that cannot be done, clears the flag itself. The state object and the force are checked
     // again right before the write, both values are read back, and the old values are restored if anything fails.
-    internal static DemoEnd EndDemoPlay(GameIdentity identity, GameLayout layout, int force)
+    internal static DemoEnd EndDemoPlay(GameIdentity identity, GameLayout layout, int force, Action? beforeChange = null)
     {
         RequirePlayingSession(identity);
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
@@ -1215,6 +1216,7 @@ internal static partial class GameMemory
 
             ulong forceAddress = layout.State + StatePlayerForceOffset, flagsAddress = layout.State + StateFlagsOffset;
             byte[] oldForce = ReadBytes(handle, forceAddress, 1), oldFlags = ReadBytes(handle, flagsAddress, 4);
+            beforeChange?.Invoke();
             try
             {
                 WriteBytes(handle, forceAddress, [(byte)force]);
