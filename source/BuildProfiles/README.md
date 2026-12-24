@@ -14,6 +14,267 @@ It also records the original ability table and rule table code guards. Rule
 table writes require a stable paused session, original executable code, and
 writable data pages. Rule preferences are stored by EXE hash for this profile,
 separately from the legacy profile file.
+An unregistered EXE can first connect as a reader only after a unique session
+match and the live world checks. Automatic review currently has per-field and
+per-table evidence only for the November layout. It samples the paused game
+twice, requires the corresponding code and dependencies, and limits edits to
+a subset of scalar fields and stable rule tables. Abilities require the original
+growth table and paired experience. The common codec is required by every rule
+group. Only the data and rule paths receive the resulting process, session and
+storage scope. This review alone cannot enable runtime patches, commands or Native
+modules. Review logs have no authority. Imported rule overrides
+require a matching catalog and dataset binding and keep automatic application off.
+
+Both layouts also support a passive inspection of 11 commands, the AI trees
+and extension, three runtime features, and the season and environment bundles.
+The reference edition supplies comparison data only. The original adapter uses
+function prefixes and its world clock check. The November adapter checks the
+mapped function hashes. A redirected frame or AI selector requires separate
+ownership checks. Neither exceptional state proves that the game was updated.
+Two samples must agree within the same paused session and storage. A different
+signature, an incomplete read and changing samples have distinct results.
+The editor saves the latest evidence under
+`compatibility/reviews/<EXE SHA-256>.advanced.json`. A match grants no
+permissions. Execution, recovery and visible effects require separate evidence.
+Refresh or reconnect to inspect again.
+
+For a matching calendar, AI tree, AI extension or runtime check, the editor
+compares two copies of the relevant memory and closes the read handle before
+replaying changes. The sparse copy rejects unmapped reads and writes, conflicts
+between overlapping ranges, and aliases with scratch storage. Calendar replay
+preserves the hour. AI replay uses the guide limits, record identities, linked
+slots and byte-exact undo. The extension checks a copied selector table and
+settings with an inert token. It never runs the AI. Runtime replay requires
+the complete original configuration. It exercises eight non-default settings
+combinations through the production transaction and recovery code. A mode can
+contribute to more than one feature count.
+
+Each check records its original evidence and a separate `Verification` object.
+`Isolation.State = Restored` describes only a verified change and reversal on
+a copy. `LiveExecution` and `LiveRecovery` start at `NotRun`. The editor never
+imports these reports as permissions. The developer menu remains local-only.
+
+On the November reader path, a user can explicitly start the AI editor,
+selector, or runtime round trip after the data review and isolated checks.
+A fresh preflight and postflight must agree on the exact rows, digest and
+read counts. The issuer checks the active process, storage, world and clock,
+then issues a separate in-memory permit for that operation. The trial identity
+expires even on failure. No edition, native command, or bridge is registered.
+The original per-operation checks remain mandatory. Selector changes cover
+only the supply toggle with the default return and delegation settings. The
+runtime matrix requires all eight combinations and a verified ability table.
+Its manual application excludes officer data, conversions and save recovery.
+Refresh, disconnect and world replacement revoke the permits. Revert manually
+applied settings before leaving the verified session.
+
+The registered developer command suite checks a fresh snapshot against each
+specific target. Camera arrival and a title-to-play transition recorded in a
+separate boundary journal do not imply rollback. The render trial records
+each controller generation and restoration separately. A frame acknowledgement
+does not establish the visible result. No command or native test starts during
+automatic inspection.
+
+The local developer menu also offers five independent round trips for the
+November build and matching November reader sessions. The user selects one
+operation in a paused game. The calendar requires successful isolated replay
+and both code guards. The transaction changes one day in the same month and
+compares the five clock bytes and eight bytes on each side before resuming.
+The camera requires the original frame slot, an idle pose at a unique tile
+center, a stable scene and unchanged user input. The outbound and return
+flights use the existing camera path. Loss of control prevents another move.
+The camera result checks the original coordinates and frame dispatch. Published
+frame allocations retain their existing lifetime.
+
+The local developer menu has a separate reload check for the nine remaining
+commands. On the November edition or a compatible November reader, select one
+target in a paused test game and confirm one operation. The editor neither
+captures frames nor sends input to the game. It checks window responsiveness,
+the original update entry, code and page guards, and the existing frame call's
+completion. It checks the command-specific result independently. A hidden item
+must enter the held-item list. A new one-month alliance must change both sides.
+Other routes are an unowned city grant with retained values, capture, same-force
+transfer of a stationary corps leader, free revival with death year set to the
+following year, automatic-slot independence, one non-player surrender, and
+leaving spectator mode.
+
+After execution, the user returns to the title without saving, then manually
+loads the same game. The editor pauses automatic settings and observes the
+state stack in the same process. Each of the three checkpoints needs two
+stable samples. The restored record digest must match the original, including
+the clock, player, map, named records and catalog. An address alone cannot
+establish recovery. Changes to raw record bytes can withhold a result even if
+the displayed values look identical. The check covers the sampled state only.
+
+The post-load data and command checks must pass again. Cancellation or an
+error can leave the game changed. Reload without saving before continuing.
+No check edits save files, starts another command or initiates a load.
+
+### Accumulating verified commands
+
+The local developer build saves one receipt per successful command and game
+executable SHA-256. The path under the editor data directory is
+`seasons/compatibility/command-receipts/<exe-sha256>/<command>.dpapi`.
+Windows DPAPI protects the payload for the current user. The file checksum
+also detects truncated or extended envelopes. The editor verifies a temporary
+file before renaming it. The Windows account is the trust boundary. This
+mechanism does not defend against a program acting as that user.
+
+The receipt holds the trial time, both successful outcomes, read count and
+command contract. The contract covers the reference layout, session, relative
+class and frame bindings, function hashes, globals, applicable field guards
+and rule revision. Update the relevant revision in `ReloadRecord.cs` when
+changing execution or recovery semantics. Keep the file format and shared
+rules versioned separately. No target, world pointer, process identity or
+permit is imported. Diagnostic reports and previous logs cannot supply trials.
+
+Process changes discard all in-memory evidence and permits. On connection
+the editor first checks that executable's receipts. In a paused game it runs
+the normal double inspection, checks the command's full pinned code and
+live pointer relationships, and builds new evidence using current addresses.
+The original absolute comparison still applies within that process. Commands
+with a mismatched contract, missing checks or invalid records remain blocked.
+Fresh data scope, two stable world samples, frame and target checks are
+required before granting access. This path performs no live command.
+
+A refresh, title transition or world replacement revokes the old permits.
+The editor checks the new world independently. A retry or use withdraws its
+old file after read-only preparation, just before the first write to game
+state or publication of the prepared frame. Cancellation or a refused route
+during preparation preserves the receipt and Undo history. Invalid proof
+still revokes access. Successful use can put back the
+same receipt with its original time. Only a successful trial and recovery
+can create a new one. A reset affects only the selected command and version.
+
+The command overview distinguishes execution and restoration history from
+current availability. A missing target or an incompatible player mode can
+hold a verified operation. A failed dependency holds the affected commands.
+Only successful checks can issue permits for an unregistered reader in the
+new world. The user still chooses one target and confirms each use. Execution
+revalidates its own plan, scope and code. The normal editor does not receive
+a new command profile. The two registered editions retain their normal routes.
+
+### Reusing direct evidence across builds
+
+The local developer build can consult another build's protected, direct
+trial when an unregistered reader matches the November layout. The two
+registered editions never import trials. A version 1 receipt without a
+fingerprint requires the original executable, unchanged rules and a fresh
+live measurement. This measurement is pinned in memory for the permit and
+never upgrades the stored record. Invalid local receipts prevent fallback.
+
+Every new version 2 receipt requires a stable fingerprint from the trial.
+An unavailable measurement and a mismatch between successive reads have
+distinct failure states. Neither can authorize a trial or produce a receipt.
+The editor verifies the file hash, layout constants, class bindings, relevant
+field offsets and widths, and feature rules. It reads the declared code
+ranges twice from the loaded module. The executable's x64 exception table
+extends short guards to the containing function or bounded leaf region.
+Runtime constants and reserved slots retain their specific page checks.
+The existing contracts cover the reference code hashes, relative bindings,
+runtime tables, native bundles and rule revisions. Each visual operation
+still requires its own screen metrics and current resource digest.
+
+Discovery selects the most recent matching direct record for each operation.
+It cannot grant access. The ordinary paused-world review reruns all required
+code, data, isolation and target checks against the new process. The scope
+continues to include the new executable hash. Missing evidence, changed
+dependencies or incomplete restoration block reuse. These checks cover
+declared dependencies and observed state. They cannot establish the behavior
+of unobserved game code or the visible effect on a new scene.
+
+A previous receipt is never copied into the target's direct store.
+Clearing or retrying a trial blocks imports for that target build and
+operation under `seasons/compatibility/transfer-blocks`. Command and display
+use also set the block before dispatch. A successful use releases it only
+while the original protected receipt remains unchanged. Neither reuse nor
+a diagnostic report can renew an original verification.
+An unreadable, damaged or mismatched transfer block holds just that
+operation. Failure to enumerate the entire store prevents discovery.
+
+Permits retain the original fingerprint and remeasure its scope before
+mutation. A transferred command proof keeps the source even after a rebind.
+If the original receipt is removed, replaced or unreadable, restoration
+discards the borrowed proof and keeps the transfer block. A failed save of
+a direct trial can retain the current process's evidence.
+
+Player-dependent trials require a playable force and an active ruler in a
+numbered district whose leader serves in that district. A city with an
+unreadable district is ineligible for a grant. Transfers to gates require
+the county centre owner to match the destination district through dispatch.
+Captivity checks ownership of the receiving base and release of prior posts
+visible in the snapshot. A captured or relocated district leader requires a
+valid successor or a confirmed empty former district. A surrender pins the
+player and both rulers through dispatch. It requires complete gate and
+district coverage, transfer of all source cities and gates to the recipient,
+and no remaining source ruler, active districts or serving officers.
+Prisoners can retain a former district number. Previous grant, captivity,
+transfer and surrender contracts require new trials.
+
+The local developer menu offers separate manual recovery for an owned
+selector or runtime patch on an unregistered build. Windows user protection
+binds each record to the process, start time, module and executable. The
+editor rechecks the paused world, actual bytes and allocation before undoing
+the change. Recovery cannot enable a feature or change officers or saves.
+Disabling the selector restores its original table and flags. Published
+allocations remain alive because the game can retain references to them.
+The protected selector record distinguishes installation, active use and
+verified detachment. Unconfirmed recovery preserves the evidence. With the
+original selector restored, a later enable reuses the same allocation after
+checking process ownership, page protections, code, table, tree and flags
+under the process freeze. A mismatch stops the operation before writing.
+Feature review checks the same retained allocation in both samples. A
+different selector or unverifiable retained allocation after detachment
+requires a game restart. The editor preserves the ownership record and
+withholds only the extension permit.
+Only exact verified bytes of an owned runtime mode are normalized for code
+comparison. Recovery is independent of transferable trial history.
+
+### Rechecking advanced features after restart
+
+The local developer build also protects one receipt per AI settings, AI
+extension, runtime, date, camera, season, rain or snow trial under
+`seasons/compatibility/feature-receipts/<exe-sha256>/<trial>.dpapi`.
+These use the same Windows user scope and leave all nine command files
+intact. Old logs cannot seed a new receipt. Verification time, completed
+checks, execution and recovery outcomes, and hashes identify the feature's
+rules and expected checks. Visual receipts also retain numeric screen
+metrics and a digest of the renderer materials and scene resources. They
+contain no screenshots, absolute pointers, saved games or reusable permits.
+
+When a game is paused, the editor compares two current inspections, checks
+the current data scope, and reruns the applicable isolation checks. Runtime
+requires the original tables, code and memory protections for all eight
+modes. Date requires matching clock values and a writable date range.
+Camera requires a stable idle pose and a valid route from a tile center.
+Visual checks validate the current scene, frame updates, resources and
+any resident native bundles. They do not repeat the original screen trial.
+
+Only matching features can receive new permits for the current process and
+world on a compatible unregistered build. An unavailable target can be
+checked again by refreshing when paused. Neither the automatic review nor
+deleting a receipt applies any game changes. A confirmed new trial withdraws
+the old receipt first. Each display use also withdraws its own receipt until
+clean recovery. The two registered builds keep their usual access checks.
+
+Season, rain and snow are separate visual operations. Weather requires the
+renderer and environment bundles together. The native session must acknowledge
+the exact mode and restore its own generation. A game-client-only comparison
+samples three frames in each of the original, enabled and restored states.
+It rejects missing frames, low contrast, motion in the baseline, insufficient
+coverage and residual changes. Raw captures stay in memory. A weather trial
+also requires an eligible region reporting the selected precipitation and an
+advancing frame count. These checks describe the observed scene and date only.
+The local menu can enable one verified effect for the current connection.
+It cannot use that permission for movement, morale, disaster tests or other
+weather settings. A failed teardown retains the controllers for a recovery
+retry. Permit issuance, client capture and the trial UI are excluded from
+public packages. No verification writes saves or advances the game.
+
+The offline command replay in `VerifyCompatibility.ps1` additionally runs
+the calendar and transfer helpers in both directions on the two pinned images.
+It compares the full record after each call and the image digest at the end.
+These helper checks do not establish gameplay effects for a full command.
+
 The data profile is independent of the full runtime patch registry.
 Linked officer transfers, officer likes/dislikes, and bilateral force friendships
 use separately reviewed serializer fields. Force array edits check both the
