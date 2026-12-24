@@ -10,6 +10,7 @@ internal sealed partial class EditorWindow
     private readonly WT.DispatcherTimer registeredTimer = new(WT.DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
     private bool registeredGameRunning;
     private bool registeredPolling, registeredClosed;
+    private RegisteredGamePoller? registeredPoller;
     private long registeredRevision;
 
     private void InitializeRegisteredAvailability()
@@ -18,7 +19,7 @@ internal sealed partial class EditorWindow
         registeredTimer.Tick += async (_, _) => await PollRegisteredAvailabilityAsync();
         Loaded += async (_, _) => { registeredTimer.Start(); await PollRegisteredAvailabilityAsync(); };
         Activated += async (_, _) => await PollRegisteredAvailabilityAsync();
-        Closed += (_, _) => { registeredClosed = true; registeredTimer.Stop(); };
+        Closed += (_, _) => { registeredClosed = true; registeredTimer.Stop(); registeredPoller?.Stop(); };
         RefreshRegisteredAvailability();
     }
 
@@ -29,7 +30,8 @@ internal sealed partial class EditorWindow
         long revision = registeredRevision;
         try
         {
-            bool running = await Task.Run(registeredIsRunning);
+            registeredPoller ??= new RegisteredGamePoller(registeredIsRunning);
+            bool running = await registeredPoller.ReadAsync();
             if (registeredClosed || revision != registeredRevision) return;
             registeredGameRunning = running;
             UpdateRegisteredButton();

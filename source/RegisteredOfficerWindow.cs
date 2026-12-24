@@ -27,6 +27,7 @@ internal sealed partial class RegisteredOfficerWindow : W.Window
     private readonly GameCatalog catalog;
     private readonly Action<string> report;
     private readonly Func<bool> isGameRunning;
+    private RegisteredGamePoller? gamePoller;
     private readonly WT.DispatcherTimer gameTimer = new(WT.DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
     private RegisteredOfficerFile? file;
     private RegisteredOfficer? selected;
@@ -115,7 +116,7 @@ internal sealed partial class RegisteredOfficerWindow : W.Window
         gameTimer.Tick += async (_, _) => await PollGameStateAsync();
         Loaded += async (_, _) => { gameTimer.Start(); await PollGameStateAsync(); };
         Activated += async (_, _) => await PollGameStateAsync();
-        Closed += (_, _) => { gameClosed = true; gameTimer.Stop(); };
+        Closed += (_, _) => { gameClosed = true; gameTimer.Stop(); gamePoller?.Stop(); };
         RefreshGameState();
     }
 
@@ -128,7 +129,8 @@ internal sealed partial class RegisteredOfficerWindow : W.Window
         long revision = gameStateRevision;
         try
         {
-            bool running = await Task.Run(isGameRunning);
+            gamePoller ??= new RegisteredGamePoller(isGameRunning);
+            bool running = await gamePoller.ReadAsync();
             if (!gameClosed && revision == gameStateRevision) SetGameRunning(running);
         }
         catch (Exception) when (gameClosed) { }

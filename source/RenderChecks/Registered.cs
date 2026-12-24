@@ -272,14 +272,41 @@ internal static partial class RenderChecks
         window.AllowOwnerClose(); window.Close();
         Record("registered-state-timer-stops-when-window-closes", !gameTimer.IsEnabled);
         bool toolbarRunning = false;
-        var editor = OfflineEditor(() => toolbarRunning);
+        var toolbarClock = Stopwatch.StartNew();
+        var toolbarPolls = new System.Collections.Concurrent.ConcurrentQueue<object>();
+        var editor = OfflineEditor(() =>
+        {
+            bool running = toolbarRunning;
+            toolbarPolls.Enqueue(new { ms = toolbarClock.ElapsedMilliseconds, running });
+            return running;
+        });
         var button = Field<PlateButton>(editor, "registeredButton");
         Record("toolbar-button-available-without-game-connection", button.IsEnabled && button.ToolTip?.ToString() == L.Registered.Tip);
         Record("toolbar-button-click-wired", typeof(PlateButton).GetField("Click", Hidden)!.GetValue(button) is Action);
         var toolbarTimer = Field<WT.DispatcherTimer>(editor, "registeredTimer");
+        var ticks = new List<long>();
+        toolbarTimer.Tick += (_, _) => ticks.Add(toolbarClock.ElapsedMilliseconds);
+        void AwaitToolbar(bool running)
+        {
+            long started = toolbarClock.ElapsedMilliseconds;
+            AwaitState(() => button.IsEnabled != running);
+            // Keep the original deadline. Record the dispatcher and detector state before asserting.
+            var trace = new
+            {
+                started, finished = toolbarClock.ElapsedMilliseconds, expectedRunning = running, ticks,
+                readings = toolbarPolls.ToArray(), timer = toolbarTimer.IsEnabled,
+                polling = Field<bool>(editor, "registeredPolling"), closed = Field<bool>(editor, "registeredClosed"),
+                busy = Field<bool>(editor, "busy"), detectedRunning = Field<bool>(editor, "registeredGameRunning"),
+                button.IsEnabled, captionMatches = button.Text == L.Registered.Button,
+                tipMatches = button.ToolTip?.ToString() == (running ? L.Registered.RunningTip : L.Registered.Tip),
+                showOnDisabled = WC.ToolTipService.GetShowOnDisabled(button),
+                ThreadPool.ThreadCount, ThreadPool.PendingWorkItemCount
+            };
+            File.WriteAllText(Path.Combine(folder, running ? "toolbar-start.json" : "toolbar-exit.json"), JsonSerializer.Serialize(trace));
+        }
         toolbarTimer.Start();
         toolbarRunning = true;
-        AwaitState(() => !button.IsEnabled);
+        AwaitToolbar(true);
         Record("toolbar-detects-running-game-without-editor-connection", !button.IsEnabled && button.Text == L.Registered.Button
             && button.ToolTip?.ToString() == L.Registered.RunningTip && WC.ToolTipService.GetShowOnDisabled(button));
         var editorRoot = (W.FrameworkElement)editor.Content;
@@ -301,7 +328,7 @@ internal static partial class RenderChecks
         typeof(EditorWindow).GetMethod("UpdateControls", Hidden)!.Invoke(editor, null);
         Record("normal-toolbar-refresh-cannot-enable-running-edit", !button.IsEnabled);
         toolbarRunning = false;
-        AwaitState(() => button.IsEnabled);
+        AwaitToolbar(false);
         Record("toolbar-detects-game-exit-without-editor-connection", button.IsEnabled && button.Text == L.Registered.Button && button.ToolTip?.ToString() == L.Registered.Tip);
         typeof(EditorWindow).GetField("busy", Hidden)!.SetValue(editor, true);
         typeof(EditorWindow).GetMethod("UpdateControls", Hidden)!.Invoke(editor, null);
