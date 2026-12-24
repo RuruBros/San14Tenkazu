@@ -9,19 +9,12 @@ internal static class OfficerCaptivity
 
     internal static IReadOnlyList<Target> Targets(GameSnapshot data) => data.ForceRecords.Values
         .Where(f => f.Id is >= 1 and <= GameMemory.MaxPlayerForce &&
-            data.OfficerById.TryGetValue(f.Ruler, out var ruler) && ruler.Status == 1 &&
-            data.ForceOfCorps(ruler.Corps) == f.Id && BaseForce(data, ruler.BaseId) == f.Id)
+            BaseGrants.Ruler(data, f.Id) is { } ruler && BaseForce(data, ruler.BaseId) == f.Id)
         .OrderBy(f => data.ForceName(f.Id), StringComparer.CurrentCulture)
         .Select(f => new Target(f.Id, data.ForceName(f.Id), data.OfficerById[f.Ruler].BaseId,
             data.BaseName(data.OfficerById[f.Ruler].BaseId))).ToArray();
 
-    internal static int BaseForce(GameSnapshot data, int id) => id switch
-    {
-        _ when data.IsCity(id) => data.ForceOfCity(id),
-        >= GameMemory.GateFirst and <= GameMemory.GateLast => data.Gates.FirstOrDefault(g => g.Id == id) is { } gate
-            ? data.ForceOfGate(gate) : 0,
-        _ => 0
-    };
+    internal static int BaseForce(GameSnapshot data, int id) => BaseGrants.ForceOf(data, id);
 
     internal static EditPlan Plan(GameSnapshot data, Request request)
     {
@@ -30,6 +23,8 @@ internal static class OfficerCaptivity
         if ((BitConverter.ToUInt16(officer.Data, 0x15E) & 0x4000) != 0)
             return EditPlan.Refuse(L.StatusChange.Generated);
         if (data.Units.Any(u => u.Commander == officer.Id)) return EditPlan.Refuse(L.Transfers.OnCampaign);
+        if (OfficerFields.IsMember(officer.Status) && data.ServingForce(officer) is null)
+            return EditPlan.Refuse(L.Transfers.StateChanged);
         if (officer.Status != 6 && officer[OfficerFields.PlaceField] != officer.BaseId)
             return EditPlan.Refuse(L.Transfers.OutsideBase);
         if (data.Date is null) return EditPlan.Refuse(L.Transfers.NoDate);

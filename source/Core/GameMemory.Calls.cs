@@ -277,10 +277,14 @@ internal static partial class GameMemory
             int fromRuler = RulerOf(handle, identity, layout, from), toRuler = RulerOf(handle, identity, layout, to);
             if (fromRuler != request.FromRuler || toRuler != request.ToRuler)
                 throw new InvalidOperationException(L.Surrender.Changed);
-            if (layout.State != 0 && ReadBytes(handle, layout.State + StatePlayerForceOffset, 1)[0] == from)
-                throw new InvalidOperationException(L.Surrender.PlayerForce);
             (string? why, int result) = RunOnFrame(handle, identity, data =>
             {
+                // The dispatch gate may have waited behind another operation.
+                ForceSurrenders.Validate(ReadSnapshot(identity, layout), request);
+                if (layout.State == 0 || ReadBytes(handle, layout.State + StatePlayerForceOffset, 1)[0] != request.Player.Force ||
+                    (BitConverter.ToUInt32(ReadBytes(handle, layout.State + StateFlagsOffset, 4)) & DemoPlayFlag) != 0 ||
+                    RulerOf(handle, identity, layout, request.Player.Force) != request.Player.Ruler)
+                    throw new InvalidOperationException(L.Surrender.Changed);
                 // The context the function is given (its first field points at the event data) and the event data
                 // after it: +0xC the ruler who surrenders, +0x10 the one who takes the force in.
                 const int Event = 0x20;

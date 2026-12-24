@@ -118,7 +118,8 @@ internal static partial class GameMemory
             int plannedCorps = (int)plan.Edits.First(e => e.Kind == RecordKind.Officer).Changes
                 .Where(c => c.Field == OfficerFields.CorpsField).Select(c => c.Value).DefaultIfEmpty(officer.Corps).First();
             bool ruler = officer.Status == 1;
-            if ((!ruler && corps != plannedCorps) || data.ForceOfCorps(corps) != force ||
+            if ((!ruler && corps != plannedCorps) || data.ActiveCorps(corps)?.Force != force ||
+                BaseGrants.Owner(data, home) != force ||
                 ruler && (kind != Transfer.Move || force != data.ForceOfCorps(officer.Corps) ||
                     !data.IsCity(home)))
                 throw new InvalidOperationException(L.Transfers.DestinationChanged);
@@ -127,6 +128,10 @@ internal static partial class GameMemory
             RecordGuard(destination.NativeAddress, destination.Bytes, 0x4E, 2);
             RecordGuard(destination.NativeAddress, destination.Bytes, 0x69, 1);
             Rec targetCorps = world.Table(Tables.Corps)[corps];
+            if (targetCorps.U8(0x10) != force || targetCorps.U8(0x11) != data.CorpsRecords[corps].Number ||
+                targetCorps.U16(0x12) != data.CorpsRecords[corps].Leader)
+                throw new InvalidOperationException(L.Transfers.DestinationChanged);
+            if (destination.Table == Tables.Gates) GuardGateOwner(raw, world, destination);
             Guard(raw + (ulong)Tables.Corps + (ulong)corps * 8, BitConverter.GetBytes(targetCorps.NativeAddress));
             RecordGuard(targetCorps.NativeAddress, targetCorps.Bytes, 0, 0x18);
             if (ruler)
@@ -144,6 +149,27 @@ internal static partial class GameMemory
                 RecordGuard(lord.NativeAddress, lord.Bytes, 0, 0x12);
             }
             return (destination, corps, force);
+        }
+
+        // Keep the county-centre ownership used by Map.BaseForce stable through dispatch.
+        private void GuardGateOwner(ulong raw, World world, Rec gate)
+        {
+            void Pin(Rec record, int offset, int size)
+            {
+                Guard(raw + (ulong)record.Table + (ulong)record.Index * 8, BitConverter.GetBytes(record.NativeAddress));
+                RecordGuard(record.NativeAddress, record.Bytes, offset, size);
+            }
+            Rec building = world.Entry(Tables.Buildings, gate.U16(0x4E), 3000);
+            Rec tile = Map.BuildingTile(world, gate);
+            Rec county = world.Entry(Tables.Counties, tile.U16(0x12), 500);
+            Rec center = world.Entry(Tables.Tiles, county.U16(0x3A), GameMemory.TileCount - 1);
+            if (!Objects.CountyValid(county) || !Objects.Valid(world, tile))
+                throw new InvalidOperationException(L.Transfers.DestinationChanged);
+            Pin(gate, 0x30, 2);
+            Pin(building, 0x10, 4);
+            Pin(tile, 0x12, 2);
+            Pin(county, 0x34, 8);
+            Pin(center, 0x14, 1);
         }
 
         private UnitRecord[] CheckRoutes(World world, int force)
@@ -172,8 +198,9 @@ internal static partial class GameMemory
             int oldForce = old.U8(0x10);
             // Match 230410's serving/counting predicate, excluding the temporarily detached leader.
             OfficerRecord? survivor = data.Officers.FirstOrDefault(p => p.Id != officer.Id && p.Status is >= 1 and <= 4 &&
-                data.ForceOfCorps(p.Corps) == oldForce && OfficerCapture.CountedOfficer(world, new Rec(p.Slot, p.Data, Tables.Officers, p.Address)));
-            if (old.U16(0x12) != officer.Id || !data.Cities.Any(c => data.ForceOfCorps(c.Corps) == oldForce) || survivor is null)
+                data.ServingForce(p) == oldForce && OfficerCapture.CountedOfficer(world, new Rec(p.Slot, p.Data, Tables.Officers, p.Address)));
+            if (data.ServingForce(officer) != oldForce || old.U16(0x12) != officer.Id ||
+                old.U8(0x11) != data.CorpsRecords[officer.Corps].Number || !data.CitiesOf(oldForce).Any() || survivor is null)
                 throw new InvalidOperationException(L.Transfers.CorpsSurvivalUnknown);
             Guard(raw + (ulong)Tables.Corps + (ulong)officer.Corps * 8, BitConverter.GetBytes(old.NativeAddress));
             RecordGuard(old.NativeAddress, old.Bytes, 0, 0x18);
@@ -182,7 +209,7 @@ internal static partial class GameMemory
             RecordGuard(survivor.Address, survivor.Data, 0x15E, 2);
             Rec survivorCorps = world.Table(Tables.Corps)[survivor.Corps];
             RecordGuard(survivorCorps.NativeAddress, survivorCorps.Bytes, 0, 0x18);
-            CityRecord survivingCity = data.Cities.First(c => data.ForceOfCorps(c.Corps) == oldForce);
+            CityRecord survivingCity = data.Cities[data.CitiesOf(oldForce).First()];
             RecordGuard(survivingCity.Address, survivingCity.Data, CityFields.CorpsOffset, 2);
             Store(old.NativeAddress + 0x12, new byte[2]);
             Store(officer.Address + OfficerFields.StatusOffset, [5]);

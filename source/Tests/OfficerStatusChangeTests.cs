@@ -45,7 +45,9 @@ public sealed class OfficerStatusChangeTests
     [InlineData(2, 1)] [InlineData(3, 1)] [InlineData(4, 1)]
     public void PrisonerRequestsLeaveAllWritesToNativeCapture(int status, int force)
     {
-        var data = Game(status).Build();
+        var game = Game(status);
+        if (status == 2) game.MilitaryPoints(3, 1, 2, 12, 0).City(1, 3, 12).With(12, OfficerFields.CorpsField, 3);
+        var data = game.Build();
         var change = OfficerStatusChanges.Plan(data, new(12, OfficerStatusMode.Prisoner, force));
         Assert.False(change.Plan.Refused); Assert.Null(change.Transfer);
         Assert.Equal(new OfficerCaptivity.Request(12, force), change.Capture);
@@ -95,6 +97,14 @@ public sealed class OfficerStatusChangeTests
     }
 
     [Fact]
+    public void InconsistentCommandPostsBlockBothCaptureAndTransferPlans()
+    {
+        var data = Game(2).Build();
+        Assert.Equal(L.Transfers.StateChanged, OfficerCaptivity.Plan(data, new(12, 2)).Refusal);
+        Assert.Equal(L.Transfers.StateChanged, Transfers.Plan(data, data.OfficerById[12], Transfer.Move, 2).Refusal);
+    }
+
+    [Fact]
     public void GatePreflightGuardsItsActualCountyOwnerAndRejectsChangedOwnership()
     {
         var data = Game().Gate(52, 2).MilitaryPoints(1, 1, 1, 1, 0).MilitaryPoints(2, 2, 1, 2, 0).Build();
@@ -135,6 +145,17 @@ public sealed class OfficerStatusChangeTests
         var prepared = GameMemory.PrepareCaptivity(memory, identity, layout, data, new(12, 2));
         Assert.Equal(52, prepared.Target.Base); Assert.Equal(1, prepared.Place);
         Assert.Contains(prepared.Guards, g => g.Address == centerAddress && g.Expected[0x14] == 2);
+        foreach (int id in new[] { 1, 2 })
+        foreach (int offset in new[] { 0x10, 0x11, 0x12 })
+        {
+            var corps = data.CorpsRecords[id];
+            var changed = corps.Data.ToArray();
+            changed[offset] = 0;
+            memory.Set(corps.Address, changed);
+            Assert.Equal(L.Transfers.StateChanged,
+                Assert.Throws<InvalidOperationException>(() => GameMemory.PrepareCaptivity(memory, identity, layout, data, new(12, 2))).Message);
+            memory.Set(corps.Address, corps.Data);
+        }
         center[0x14] = 1; memory.Set(centerAddress, center);
         Assert.Equal(L.Transfers.DestinationChanged,
             Assert.Throws<InvalidOperationException>(() => GameMemory.PrepareCaptivity(memory, identity, layout, data, new(12, 2))).Message);

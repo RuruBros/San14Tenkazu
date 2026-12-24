@@ -171,13 +171,14 @@ public sealed class CityIndependenceTests
             Officers = officers, OfficerById = officers.ToDictionary(o => o.Id), Units = before.Units,
             Forces = before.Forces.ToDictionary(p => p.Key, p => p.Key == 44 ? p.Value with { RulerId = Governor } : p.Value),
             ForceRecords = before.ForceRecords.ToDictionary(p => p.Key, p => p.Value with { Data = (byte[])p.Value.Data.Clone() }),
-            CorpsForce = (byte[])before.CorpsForce.Clone()
+            CorpsForce = (byte[])before.CorpsForce.Clone(), CorpsRecords = before.CorpsRecords.ToDictionary()
         };
         BinaryPrimitives.WriteUInt16LittleEndian(after.ForceRecords[44].Data.AsSpan(0x10), Governor);
         OfficerFields.CorpsField.Encode(2).CopyTo(after.OfficerById[Governor].Data, OfficerFields.CorpsOffset);
         OfficerFields.StatusField.Encode(1).CopyTo(after.OfficerById[Governor].Data, OfficerFields.StatusOffset);
         BinaryPrimitives.WriteUInt16LittleEndian(after.Cities[City].Data.AsSpan(CityFields.CorpsOffset), 2);
         after.CorpsForce[2] = 44;
+        after.CorpsRecords[2] = new TestGame().Force(44, Governor, 2).Build().CorpsRecords[2];
         Assert.True(CityIndependence.Confirmed(before, after, request));
         Assert.False(CityIndependence.Confirmed(before, before, request));
         OfficerFields.StatusField.Encode(3).CopyTo(after.OfficerById[Governor].Data, OfficerFields.StatusOffset);

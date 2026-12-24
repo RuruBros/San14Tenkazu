@@ -182,6 +182,7 @@ internal enum GamePace { Unknown, Paused, Running }
 
 // ColorIndex picks the game's force colour (MapView.GamePalette); Country is the force's 국호, "" when none.
 internal readonly record struct ForceInfo(int Id, int RulerId, int ColorIndex, string Country);
+internal readonly record struct PlayerIdentity(int Force, int Ruler);
 
 internal sealed partial class GameSnapshot
 {
@@ -228,22 +229,51 @@ internal sealed partial class GameSnapshot
     internal GameSessionObservation? Session { get; init; }
     internal bool IsDemoPlay => Session?.IsPlaying == true && (DemoFlag || PlayerForce == 0);
 
+    // The player byte alone is not evidence that the referenced slot is active.
+    internal PlayerIdentity? ActivePlayer =>
+        !DemoFlag && PlayerForce is >= 1 and <= GameMemory.MaxPlayerForce &&
+        BaseGrants.Ruler(this, PlayerForce) is { } ruler ? new(PlayerForce, ruler.Id) : null;
+
+    internal bool SamePlayerAs(GameSnapshot other) => ActivePlayer is { } player && other.ActivePlayer == player;
+
+    // Raw slot mapping, including stale districts. It does not establish active membership.
     internal int ForceOfCorps(int corps) => corps >= 0 && corps < CorpsForce.Length ? CorpsForce[corps] : 0;
     internal int CorpsLeader(int corps) => corps >= 0 && corps < CorpsLeaders.Length ? CorpsLeaders[corps] : 0;
-    internal int ForceOfCity(int cityId) => ForceOfCorps(Cities[cityId].Corps);
+    private CorpsRecord? NumberedCorps(int id) =>
+        id is >= 1 and <= 51 && CorpsRecords.TryGetValue(id, out var c) && c.Id == id && c.Address != 0 &&
+        c.Number > 0 && c.Force is >= 1 and <= 51 && c.Force == ForceOfCorps(id) ? c : null;
+
+    // Map.BaseForce requires a numbered district, independently of its leader.
+    // Only the explicit empty slot is evidence that a city may be granted.
+    internal int? CityOwner(int id) => !IsCity(id) ? null :
+        Cities[id].Corps == 0 ? 0 : NumberedCorps(Cities[id].Corps)?.Force;
+    internal int ForceOfCity(int cityId) => CityOwner(cityId) ?? 0;
+
+    // Objects.CorpsValid plus a matching live leader in this same district.
+    internal CorpsRecord? ActiveCorps(int id) =>
+        NumberedCorps(id) is { Leader: not (0 or 0xFFFF) } c &&
+        OfficerById.TryGetValue(c.Leader, out var leader) && leader.Id == c.Leader &&
+        leader.Status is 1 or 2 && leader.Corps == id ? c : null;
+
+    internal int? ServingForce(OfficerRecord officer) =>
+        OfficerFields.IsMember(officer.Status) && ActiveCorps(officer.Corps) is { } corps &&
+        (officer.Status != 2 || corps.Leader == officer.Id) ? corps.Force : null;
 
     // A tribe's base belongs to its corps' force, or without one to whoever holds the land under it.
     internal int ForceOfBase(int corps, int tile) => ForceOfCorps(corps) is > 0 and var force ? force : TileOwners[tile];
 
     // CGateData slot +0xB0 (0x22CD80): the owner of its county's centre hex. A gate's +0x30 corps can still
     // name the former owner's corps (observed for 동관 and 호관), so it never determines ownership.
-    internal int ForceOfGate(GateRecord gate)
+    internal int ForceOfGate(GateRecord gate) => GateOwner(gate) ?? 0;
+
+    // For command verification a missing owner sample is distinct from neutral land.
+    internal int? GateOwner(GateRecord gate)
     {
-        if (gate.Tile < 0 || gate.Tile >= TileCounties.Length || TileOwners.Length == 0) return 0;
-        if (County(TileCounties[gate.Tile]) is not { Index: > 0, HomeCity: >= 1 and <= GameMemory.TribeLast } county) return 0;
+        if (gate.Tile < 0 || gate.Tile >= TileCounties.Length || TileOwners.Length == 0) return null;
+        if (County(TileCounties[gate.Tile]) is not { Index: > 0, HomeCity: >= 1 and <= GameMemory.TribeLast } county) return null;
         // The native table lookup maps an out-of-range centre hex to tile 0.
         int tile = county.CenterTile < GameMemory.TileCount ? county.CenterTile : 0;
-        return tile < TileOwners.Length ? TileOwners[tile] : 0;
+        return tile < TileOwners.Length ? TileOwners[tile] : null;
     }
 
     internal IEnumerable<int> CitiesOf(int force) => CityIds.Where(id => ForceOfCity(id) == force);

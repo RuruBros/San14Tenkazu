@@ -164,7 +164,8 @@ public class TransferTests
     [Fact]
     public void ARulerKeepsHisMainCorpsWhenMovingToADelegatedCity()
     {
-        var game = Game().Force(원소군, 35, 원소군단, 12).City(양평, 12);
+        var game = Game().MilitaryPoints(12, 원소군, 2, 31, 100).City(양평, 12)
+            .Officer(31, "염유", 12, 양평, status: 2);
         (GameSnapshot data, EditPlan plan, Written after) = Plan(game, 35, Transfer.Move, 양평);
         Assert.False(plan.Refused);
         Assert.Equal(원소군단, after[data.OfficerById[35], OfficerFields.CorpsField]);
@@ -231,7 +232,8 @@ public class TransferTests
     [InlineData((int)Transfer.Defect, 안정)]
     public void ACorpsLeaderTransfersAsAGeneralWithNativeSuccession(int kind, int home)
     {
-        (GameSnapshot data, EditPlan plan, Written after) = Plan(Game().Officer(470, "수고", 원소군단, 업, status: 2), 470, (Transfer)kind, home);
+        var game = Game().MilitaryPoints(12, 원소군, 2, 470, 100).Officer(470, "수고", 12, 업, status: 2);
+        (GameSnapshot data, EditPlan plan, Written after) = Plan(game, 470, (Transfer)kind, home);
         OfficerRecord officer = data.OfficerById[470];
         Assert.False(plan.Refused);
         Assert.Equal(4, after[officer, OfficerFields.StatusField]);

@@ -64,13 +64,18 @@ internal static partial class GameMemory
         Guard(raw + (ulong)Tables.Forces + (ulong)target.Force * 8, BitConverter.GetBytes(captor.Address));
         Guard(captor.Address, captor.Data);
         if (Q(captor.Address) != identity.Classes.Force) throw new InvalidOperationException(L.Transfers.DestinationInvalid);
-        foreach (int corps in new[] { officer.Corps, ruler.Corps }.Distinct())
+        bool city = data.IsCity(target.Base);
+        int holdingCorps = city ? data.Cities[target.Base].Corps : ruler.Corps;
+        foreach (int corps in new[] { officer.Corps, ruler.Corps, holdingCorps }.Distinct())
         {
             if (corps is < 0 or > 51) throw new InvalidOperationException(L.Transfers.StateChanged);
             ulong slot = raw + (ulong)Tables.Corps + (ulong)corps * 8, address = Q(slot);
             Guard(slot, BitConverter.GetBytes(address));
             byte[] bytes = memory.Read(address, 0x30);
-            if (bytes[0x10] != data.ForceOfCorps(corps)) throw new InvalidOperationException(L.Transfers.StateChanged);
+            if (bytes[0x10] != data.ForceOfCorps(corps) ||
+                corps != 0 && (!data.CorpsRecords.TryGetValue(corps, out var expected) || expected.Address != address ||
+                    !bytes.AsSpan(0x10, 4).SequenceEqual(expected.Data.AsSpan(0x10, 4))))
+                throw new InvalidOperationException(L.Transfers.StateChanged);
             Guard(address, bytes);
             if (data.ForceRecords.TryGetValue(bytes[0x10], out var force))
             {
@@ -78,7 +83,6 @@ internal static partial class GameMemory
                 Guard(force.Address, force.Data);
             }
         }
-        bool city = data.IsCity(target.Base);
         ulong baseAddress = city ? data.Cities[target.Base].Address : data.Gates.Single(g => g.Id == target.Base).Address;
         byte[] baseData = city ? data.Cities[target.Base].Data : data.Gates.Single(g => g.Id == target.Base).Data;
         Guard(raw + (city ? (ulong)Tables.Cities + (ulong)target.Base * 8

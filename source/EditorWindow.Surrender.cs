@@ -20,6 +20,7 @@ internal sealed partial class EditorWindow
         try
         {
             if (NativeWorldWriteBlock(identity) is { } blocked) throw new InvalidOperationException(blocked);
+            if (data.ActivePlayer is null) throw new InvalidOperationException(L.Surrender.Changed);
             if (!batch && from == data.PlayerForce) { Tell(L.Surrender.PlayerForce); return; }
             if (await Task.Run(() => GameMemory.ReadPace(identity, found)) != GamePace.Paused)
                 throw new InvalidOperationException(L.Surrender.PauseFirst);

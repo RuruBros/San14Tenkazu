@@ -49,18 +49,29 @@ internal sealed class TestGame
         BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(ForceFields.RulerOffset), (ushort)ruler);
         Set(data, ForceFields.Friendship(id), 100);
         forces[id] = new ForceRecord(id, Address(), data);
-        foreach (int c in corps) corpsForce[c] = (byte)id;
+        int number = 0;
+        foreach (int c in corps)
+        {
+            if (c == 0) continue;
+            number++;
+            District(c, id, number, number == 1 ? ruler : 0);
+        }
         return this;
     }
 
-    internal TestGame MilitaryPoints(int corps, int force, int number, int leader, int points, int rank = 9)
+    private void District(int corps, int force, int number, int leader)
     {
         byte[] data = Record(CorpsFields.Size, Classes.Corps);
         data[0x10] = (byte)force; data[0x11] = (byte)number;
         BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(0x12), (ushort)leader);
-        Set(data, CorpsFields.MilitaryPoints, points);
-        corpsRecords[corps] = new(corps, Address(), data);
+        corpsRecords[corps] = new(corps, 0x1000UL * (ulong)corps, data);
         corpsForce[corps] = (byte)force;
+    }
+
+    internal TestGame MilitaryPoints(int corps, int force, int number, int leader, int points, int rank = 9)
+    {
+        District(corps, force, number, leader);
+        Set(corpsRecords[corps].Data, CorpsFields.MilitaryPoints, points);
         Set(forces[force].Data, ForceFields.Rank, rank);
         byte[] caps = new byte[MilitaryPointCaps.Size];
         foreach (var (at, value) in new[] { (0, 50_000), (8, 100_000), (20, 150_000), (32, 200_000) })
@@ -250,6 +261,7 @@ internal sealed class TestGame
         CorpsRecords = corpsRecords.ToDictionary(),
         MilitaryCaps = militaryCaps,
         CorpsForce = corpsForce,
+        CorpsLeaders = Enumerable.Range(0, corpsForce.Length).Select(i => (ushort)(corpsRecords.GetValueOrDefault(i)?.Leader ?? 0)).ToArray(),
         OfficerById = officers,
         Units = [.. units],
         Items = [.. items],

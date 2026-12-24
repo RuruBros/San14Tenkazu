@@ -41,6 +41,13 @@ public sealed class OfficerCaptivityRuntimeTests
             Date = (date.GetProperty("year").GetInt32(), date.GetProperty("month").GetInt32(), date.GetProperty("day").GetInt32())
         };
         var memory = new CapturedMemory(input.GetProperty("reads"));
+        foreach (int force in input.GetProperty("rows").EnumerateArray().Select(r => r.GetProperty("captor").GetInt32()).Distinct())
+        {
+            int id = data.OfficerById[data.ForceRecords[force].Ruler].Corps;
+            ulong slot = raw + (ulong)San14Tenkazu.Formulas.Tables.Corps + (ulong)id * 8;
+            ulong address = BitConverter.ToUInt64(memory.Read(slot, 8));
+            data.CorpsRecords[id] = new(id, address, memory.Read(address, CorpsFields.Size));
+        }
         var november = identity with { Verified = false, ExeHash = GameBuildProfiles.NovemberNative.ExeSha256 };
         var profile = GameCommandProfile.Find(november)!;
         var target = profile.Target(GameMemory.OfficerCaptureRva);

@@ -37,7 +37,7 @@ internal static class GeographyFixture
             Cities = cities, Tribes = cities.Where(c => c.CityId > 0 && c.IsTribe).ToArray(),
             Counties = [new CountyRecord(1, 0x3000000, county)], CastleByCity = castles,
             TileOwners = new byte[GameMemory.TileCount], TileCounties = new ushort[GameMemory.TileCount],
-            Terrain = terrain, Forces = seed.Forces, CorpsForce = seed.CorpsForce,
+            Terrain = terrain, Forces = seed.Forces, CorpsForce = seed.CorpsForce, CorpsRecords = seed.CorpsRecords,
             ForceRecords = seed.ForceRecords, OfficerById = seed.OfficerById, Officers = seed.Officers, Units = [], Date = seed.Date
         };
     }

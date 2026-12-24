@@ -23,17 +23,20 @@ internal static class BaseGrants
 
     // A force's ruler: the officer the force names, a ruler by status and in the force.
     internal static OfficerRecord? Ruler(GameSnapshot data, int force) =>
-        data.Forces.TryGetValue(force, out ForceInfo info) && data.OfficerById.TryGetValue(info.RulerId, out OfficerRecord? ruler) &&
-        ruler.Status == 1 && data.ForceOfCorps(ruler.Corps) == force ? ruler : null;
+        data.ForceRecords.TryGetValue(force, out var record) && record.Id == force && record.Ruler is not (0 or 0xFFFF) &&
+        data.Forces.TryGetValue(force, out ForceInfo info) && info.Id == force && info.RulerId == record.Ruler &&
+        data.OfficerById.TryGetValue(record.Ruler, out var ruler) && ruler.Id == record.Ruler &&
+        ruler.Status == 1 && data.ServingForce(ruler) == force ? ruler : null;
 
     // Whether the ID is a city's or a gate's: the bases the cards edit.
     internal static bool IsBase(GameSnapshot data, int baseId) =>
         data.IsCity(baseId) || data.Gates.Any(g => g.Id == baseId);
 
     // The force that holds a city or a gate (0 none).
-    internal static int ForceOf(GameSnapshot data, int baseId) =>
-        data.IsCity(baseId) ? data.ForceOfCity(baseId)
-        : data.Gates.FirstOrDefault(g => g.Id == baseId) is { } gate ? data.ForceOfGate(gate) : 0;
+    internal static int? Owner(GameSnapshot data, int baseId) =>
+        data.IsCity(baseId) ? data.CityOwner(baseId)
+        : data.Gates.FirstOrDefault(g => g.Id == baseId) is { } gate ? data.GateOwner(gate) : null;
+    internal static int ForceOf(GameSnapshot data, int baseId) => Owner(data, baseId) ?? 0;
 
     // The base's record as read: the address the game call checks.
     internal static ulong Address(GameSnapshot data, int baseId) =>
@@ -42,9 +45,9 @@ internal static class BaseGrants
     // Why the base cannot go to the force, or null when it can.
     internal static string? Refusal(GameSnapshot data, int baseId, int force)
     {
-        if (!IsBase(data, baseId)) return L.Give.Gone;
+        if (Owner(data, baseId) is not int owner) return L.Give.Gone;
         string place = data.BaseName(baseId);
-        if (ForceOf(data, baseId) is > 0 and var owner) return L.Give.HasForce(place, data.ForceName(owner));
+        if (owner > 0) return L.Give.HasForce(place, data.ForceName(owner));
         if (force is < 1 or > GameMemory.MaxPlayerForce || Ruler(data, force) is null) return L.Give.NoRuler(data.ForceName(force));
         return null;
     }

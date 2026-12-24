@@ -23,16 +23,17 @@ internal static class Transfers
         foreach (int id in data.CityIds)
         {
             CityRecord city = data.Cities[id];
-            if (data.ForceOfCorps(city.Corps) is > 0 and var force) posts.Add(new Post(id, data.CityName(id), city.Corps, force));
+            if (data.CityOwner(id) is int force && data.ActiveCorps(city.Corps)?.Force == force)
+                posts.Add(new Post(id, data.CityName(id), city.Corps, force));
         }
         foreach (GateRecord gate in data.Gates)
-            if (data.ForceOfCorps(gate.Corps) is > 0 and var force) posts.Add(new Post(gate.Id, gate.Name, gate.Corps, force));
-        return posts;
+            if (data.GateOwner(gate) is int force && data.ActiveCorps(gate.Corps)?.Force == force)
+                posts.Add(new Post(gate.Id, gate.Name, gate.Corps, force));
+        return posts.Where(p => p.Force <= GameMemory.MaxPlayerForce && BaseGrants.Ruler(data, p.Force) is not null).ToList();
     }
 
     internal static List<ForceBases> Targets(GameSnapshot data) =>
         Posts(data).GroupBy(p => p.Force)
-            .Where(g => data.Forces.TryGetValue(g.Key, out ForceInfo info) && info.RulerId is not (0 or 0xFFFF))
             .OrderBy(g => data.ForceName(g.Key), StringComparer.CurrentCulture)
             .Select(g => new ForceBases(g.Key, data.ForceName(g.Key), g.Select(p => (p.Base, p.Name)).ToList()))
             .ToList();
@@ -51,6 +52,7 @@ internal static class Transfers
             Transfer.Move or Transfer.Defect or Transfer.Dismiss when !serving => L.Transfers.OnlyVassals,
             Transfer.Dismiss when leading => L.Transfers.OnCampaign,
             Transfer.Move or Transfer.Defect or Transfer.Dismiss when !leading && officer[OfficerFields.PlaceField] != officer.BaseId => L.Transfers.OutsideBase,
+            Transfer.Move or Transfer.Defect or Transfer.Dismiss when data.ServingForce(officer) is null => L.Transfers.StateChanged,
             Transfer.Recruit when status is not (5 or 6) => L.Transfers.RecruitOnly,
             Transfer.Release when status != 6 => L.Transfers.ReleaseOnly,
             _ => ""
@@ -109,7 +111,7 @@ internal static class Transfers
                 summary = L.Transfers.RecruitSummary(officer.Name, OfficerFields.StatusName(officer.Status), data.ForceName(to.Value.Force), to.Value.Name, LoyaltyOnJoining);
                 break;
             default:
-                int holder = BaseForce(data, officer.BaseId);
+                int holder = BaseGrants.ForceOf(data, officer.BaseId);
                 GoFree(data.Forces.TryGetValue(holder, out ForceInfo keeper) ? keeper.RulerId : 0, OfficerFields.Released, officer.BaseId, Set);
                 summary = L.Transfers.ReleaseSummary(officer.Name, data.BaseName(officer.BaseId));
                 break;
@@ -170,14 +172,6 @@ internal static class Transfers
 
     internal static bool RequiresNative(GameSnapshot data, OfficerRecord officer, Transfer kind) =>
         kind is Transfer.Move or Transfer.Defect && (officer.Status is 1 or 2 || Leading(data, officer));
-
-    // The force of a base: a city's, a gate's or a tribe's.
-    private static int BaseForce(GameSnapshot data, int baseId) => baseId switch
-    {
-        _ when data.IsCity(baseId) => data.ForceOfCity(baseId),
-        >= GameMemory.GateFirst and <= GameMemory.GateLast => data.Gates.FirstOrDefault(g => g.Id == baseId) is { } gate ? data.ForceOfCorps(gate.Corps) : 0,
-        _ => 0
-    };
 
     // A base's 태수 set to someone else, when it is the given officer now; null otherwise.
     private static RecordEdit? GovernorEdit(GameSnapshot data, int baseId, int from, int to)
