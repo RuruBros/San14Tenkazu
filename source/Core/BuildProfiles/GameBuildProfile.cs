@@ -202,6 +202,16 @@ internal static class GameBuildProfiles
     internal static GameBuildProfile Require(GameIdentity identity) => identity.Verified && Find(identity.ExeHash) is { } profile
         ? profile : throw new InvalidDataException("A registered verified game build profile is required");
     internal static GameBuildProfile? FindNative(GameIdentity identity) => identity.Edition?.Native;
+    internal static GameBuildProfile RequireVisual(GameIdentity identity, bool weather = false)
+    {
+        if (identity.Permit is null) return RequireNative(identity);
+        if (!(identity.HasPermit(AdvancedTrial.Rain) || identity.HasPermit(AdvancedTrial.Snow) ||
+            !weather && identity.HasPermit(AdvancedTrial.Season)))
+            throw new InvalidDataException(L.Compatibility.Unavailable);
+        identity.Permit.RequireCurrent(identity, GameMemory.ReadCurrentLayout(identity), GameMemory.RequirePlayingSession(identity));
+        return NovemberNative;
+    }
+
     internal static GameBuildProfile RequireNative(GameIdentity identity) => FindNative(identity)
         ?? throw new InvalidDataException("A registered Native game build profile is required");
 }

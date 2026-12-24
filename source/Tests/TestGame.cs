@@ -7,6 +7,20 @@ namespace San14Tenkazu.Tests;
 // as records holding only the fields the rules read. Each record gets an address of its own (made up).
 internal sealed class TestGame
 {
+    // Detached evidence with the actual per-trial rule contracts. No executable is opened.
+    internal static AdvancedReview Stamped(GameIdentity reader, AdvancedReview report)
+    {
+        var stamps = report.Fingerprints.ToBuilder();
+        foreach (var kind in Enum.GetValues<AdvancedTrial>())
+        {
+            if (!report.Checks.Any(c => AdvancedTrialPolicy.Includes(kind, c))) continue;
+            string contract = AdvancedTrialPolicy.ReloadCommand(kind).HasValue
+                ? GameMemory.ReloadContract(reader, kind) : GameMemory.FeatureContract(reader, kind);
+            stamps[kind] = new(1, reader.ExeHash, kind, contract, new('C', 64), new('D', 64));
+        }
+        return report with { Fingerprints = stamps.ToImmutable() };
+    }
+
     // The record types' vtables in this made-up game (each record starts with its own).
     internal static readonly GameClasses Classes = new(0x7001, 0x7002, 0x7003, 0x7004, 0x7005, 0x7006, 0x7007, 0x7008, 0x7009,
         0x700A, 0x700B, 0x700C, 0x700D, 0x700E, 0x700F, 0x7010, 0x7011, 0x7012, 0x7013, 0x7014);

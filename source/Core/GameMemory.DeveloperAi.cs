@@ -11,7 +11,7 @@ internal static partial class GameMemory
                 data.Session is not { IsPlaying: true, Entries.Length: >= 3 } current ||
                 current.Entries[2].Address != session.Entries[2].Address ||
                 data.Date is null || data.Date != expected.Date || data.Hour != expected.Hour ||
-                data.PlayerForce <= 0 || data.PlayerForce != expected.PlayerForce)
+                !data.SamePlayerAs(expected))
                 throw new InvalidOperationException(L.Errors.StateMoved);
         }
 
@@ -20,16 +20,7 @@ internal static partial class GameMemory
         var profile = LoadProfiledAi(identity);
         var live = ReadAiTrees(identity, profile.Trees, AiBuildProfile.NovemberStock);
         var plans = ReadAi(identity, memory => profile.Values.Select(value =>
-        {
-            if (AiEdits.GameRaw(memory, profile.Trees, live, value) is not int before ||
-                AiEdits.FileRaw(profile.Trees, value) is not int stock || before < 0 || before > AiEdits.MaxRaw(stock))
-                throw new InvalidDataException(L.Ai.ValueNotFound(value.Label));
-            int requested = before == AiEdits.MaxRaw(stock) ? before - 1 : before + 1;
-            var plan = AiEdits.Plan(memory, profile.Trees, live, value.Label, [(value, requested)]);
-            if (plan.Refused || plan.Edits.Sum(edit => edit.Changes.Count) != AiEdits.Slots(profile.Trees, value).Count)
-                throw new InvalidDataException(plan.Refused ? plan.Refusal : L.Ai.TreeChanged);
-            return (Key: AiAdjustments.Key(value), value.Label, Before: before, Requested: requested, plan.Edits);
-        }).ToArray());
+            PlanAiChange(memory, profile.Trees, live, value)).ToArray());
         record(new { stage = "started", identity.ProcessId, identity.StartTimeUtc, identity.ExeHash, expected.Date,
             expected.Hour, expected.PlayerForce, values = plans.Length });
         foreach (var trial in plans)
@@ -50,32 +41,8 @@ internal static partial class GameMemory
         return plans.Length;
     }
 
-    internal sealed record AiTrialBytes(ulong Address, string Sha256);
-
     internal static (AiTrialBytes[] Changed, AiTrialBytes[] Restored) RunProfiledAiTrial(IRecordMemory memory,
-        IReadOnlyList<RecordEdit> edits, Action<IReadOnlyList<RecordEdit>> apply)
-    {
-        foreach (var edit in edits)
-            if (!memory.Read(edit.Address, edit.Expected.Length).AsSpan().SequenceEqual(edit.Expected))
-                throw new InvalidOperationException(L.Ai.TreeChanged);
-        var undo = Undo.Of(edits);
-        AiTrialBytes[] Check(IReadOnlyList<RecordEdit> expected) => expected.Select(edit =>
-        {
-            byte[] read = memory.Read(edit.Address, edit.Expected.Length);
-            if (!read.AsSpan().SequenceEqual(edit.Expected)) throw new IOException(L.Ai.TreeChanged);
-            return new AiTrialBytes(edit.Address, Hash(read));
-        }).ToArray();
-
-        apply(edits);
-        AiTrialBytes[] changed;
-        AiTrialBytes[] restored = [];
-        try { changed = Check(undo); }
-        finally
-        {
-            apply(undo);
-            restored = Check(edits);
-        }
-        return (changed, restored);
-    }
+        IReadOnlyList<RecordEdit> edits, Action<IReadOnlyList<RecordEdit>> apply) =>
+        CheckRecordRoundTrip(memory, edits, apply);
 }
 #endif

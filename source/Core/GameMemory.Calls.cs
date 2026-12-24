@@ -516,12 +516,13 @@ internal static partial class GameMemory
     }
 
     // The records on the game's list of held 명품; null when it does not read as one.
-    private static HashSet<ulong>? ReadOwnedItems(IntPtr handle, GameIdentity identity, ulong world)
+    private static HashSet<ulong>? ReadOwnedItems(IntPtr handle, GameIdentity identity, ulong world, GameCommandProfile? review = null)
     {
+        ulong Global(ulong key) => review is null ? CommandGlobal(identity, key) : checked(identity.ModuleBase + review.Global(key));
         byte[] number = new byte[4], count = new byte[4], node = new byte[16];
         if (TryReadPointer(handle, world + OwnedItemsList) is not ulong list || list == 0 || !TryRead(handle, list, number) ||
-            !TryRead(handle, CommandGlobal(identity, ListCountRva), count) || BitConverter.ToUInt32(number) >= BitConverter.ToUInt32(count) ||
-            TryReadPointer(handle, CommandGlobal(identity, ListFirstsRva)) is not ulong firsts || firsts == 0 ||
+            !TryRead(handle, Global(ListCountRva), count) || BitConverter.ToUInt32(number) >= BitConverter.ToUInt32(count) ||
+            TryReadPointer(handle, Global(ListFirstsRva)) is not ulong firsts || firsts == 0 ||
             TryReadPointer(handle, firsts + BitConverter.ToUInt32(number) * 8UL) is not ulong next)
             return null;
         var items = new HashSet<ulong>();

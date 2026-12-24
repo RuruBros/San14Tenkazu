@@ -23,8 +23,8 @@ internal static partial class GameMemory
             double x = BitConverter.ToDouble(position, 0), z = BitConverter.ToDouble(position, 16);
             if (!double.IsFinite(x) || !double.IsFinite(z) || !float.IsFinite(x0) || !float.IsFinite(z0))
                 throw new InvalidDataException(L.Errors.StateMoved);
-            return new(x, z, x0 + 702d * (tile % 220),
-                z0 + Math.Sqrt(3) * 468 * (tile / 220 + (tile % 2 == 0 ? 0.5 : 0)));
+            var center = new RoundTripChecks.Camera(x, 0, z, x0, z0).Center(tile);
+            return new(x, z, center.X, center.Z);
         }
         finally { CloseHandle(handle); }
     }

@@ -14,6 +14,9 @@ internal readonly record struct GameIdentity(int ProcessId, DateTime StartTimeUt
         Verified == (edition.Data is null) ? edition : null;
     internal GameModules? Modules => Edition is { } edition ? GameModules.For(edition.Native) : null;
     private GameDataProfile? CompatibleReader { get; init; }
+    internal GameMemory.AdvancedPermit? Permit { get; init; }
+    internal bool HasPermit(AdvancedTrial kind) => Permit?.Allows(this, kind) == true;
+    internal bool ScopedAi => HasPermit(AdvancedTrial.Ai) || HasPermit(AdvancedTrial.Extension);
     internal GameDataProfile? DataProfile => Edition?.Data ??
         (CompatibleReader?.ExeSha256 == ExeHash && !Verified ? CompatibleReader : null);
     internal GameSessionLayout? SessionLayout => Edition?.Session ?? DataProfile?.Session;

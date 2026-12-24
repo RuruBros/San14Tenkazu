@@ -109,6 +109,50 @@ def replay(image, november):
         finally:
             for hook in hooks:
                 cpu.hook_del(hook)
+    # Exercise the original functions in both directions. Never reset the data
+    # between calls. Compare the complete fixture, including adjacent fields.
+    image_before = digest(cpu.mem_read(base, image.size))
+    for year in (188, 189, 200, 350):
+        for month in (1, 3, 6, 9, 12):
+            for day, hour, delta in ((1, 0, -1), (30, 23, 1)):
+                clock = struct.pack('<HBBB', year, month, day, hour)
+                before = record[:0x40] + clock + record[0x45:]
+                cpu.mem_write(scratch, before)
+                call(0x31CBA0, scratch + 0x40, delta)
+                absolute_month = year * 12 + month - 1 + delta
+                changed = struct.pack('<HBBB', absolute_month // 12, absolute_month % 12 + 1,
+                                      1 if delta > 0 else 30, 0 if delta > 0 else 23)
+                require(cpu.mem_read(scratch, len(record)) == before[:0x40] + changed + before[0x45:],
+                        'Calendar round trip changed adjacent data or produced the wrong month')
+                call(0x31CBA0, scratch + 0x40, -delta)
+                require(cpu.mem_read(scratch, len(record)) == before, 'Calendar round trip failed to restore')
+                cases['calendar-round-trip'] += 1
+
+    for original in range(52):
+        before = record[:0x30] + bytes([original]) + record[0x31:]
+        requested = (original + 1) % 52
+        cpu.mem_write(scratch, before)
+        call(0x240C90, scratch, requested)
+        require(cpu.mem_read(scratch, len(record)) == record[:0x30] + bytes([requested]) + record[0x31:],
+                'Corps round trip changed adjacent data or selected the wrong corps')
+        call(0x240C90, scratch, original)
+        require(cpu.mem_read(scratch, len(record)) == before, 'Corps round trip failed to restore')
+        cases['transfer-corps-round-trip'] += 1
+
+    for high in (0, 0xe0):
+        for flags in range(32):
+            for bit in range(5):
+                old = high | flags
+                before = record[:0x150] + bytes([old]) + record[0x151:]
+                cpu.mem_write(scratch, before)
+                enabled = (old >> bit) & 1
+                call(0x2408E0, scratch, bit, 1 - enabled)
+                expected = record[:0x150] + bytes([old ^ (1 << bit)]) + record[0x151:]
+                require(cpu.mem_read(scratch, len(record)) == expected, 'Flag round trip changed unrelated bits')
+                call(0x2408E0, scratch, bit, enabled)
+                require(cpu.mem_read(scratch, len(record)) == before, 'Flag round trip failed to restore')
+                cases['transfer-flag-round-trip'] += 1
+    require(digest(cpu.mem_read(base, image.size)) == image_before, 'Round trips changed the game image')
     return dict(cases)
 
 

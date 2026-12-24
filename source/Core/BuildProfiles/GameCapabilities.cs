@@ -23,17 +23,20 @@ internal static class GameCapabilities
         bool ruleData = GameRuleTableProfile.Includes(feature) && identity.DataProfile?.RuleGuards.Supports(feature) == true;
         bool registered = feature switch
         {
-            GameFeature.Seasons => identity.Modules?.Native.ContainsKey(NativeModule.Season) == true,
-            GameFeature.Environment => identity.Modules?.Native.ContainsKey(NativeModule.Environment) == true,
+            GameFeature.Seasons => identity.Modules?.Native.ContainsKey(NativeModule.Season) == true ||
+                identity.HasPermit(AdvancedTrial.Season) || identity.HasPermit(AdvancedTrial.Rain) || identity.HasPermit(AdvancedTrial.Snow),
+            GameFeature.Environment => identity.Modules?.Native.ContainsKey(NativeModule.Environment) == true ||
+                identity.HasPermit(AdvancedTrial.Rain) || identity.HasPermit(AdvancedTrial.Snow),
             GameFeature.GameCalls => GameCommandProfile.SupportsAny(identity),
             GameFeature.RuntimeAbilities or GameFeature.RuntimeTraits or GameFeature.TraitList =>
-                identity.Modules?.Patches.Contains(feature) == true,
-            GameFeature.AiTrees => known || identity.Edition != null && AiBuildProfile.IsNovember(identity),
+                identity.Modules?.Patches.Contains(feature) == true || identity.HasPermit(AdvancedTrial.Runtime),
+            GameFeature.AiTrees => known || identity.Edition != null && AiBuildProfile.IsNovember(identity) || identity.ScopedAi,
             _ => known || abilityData || ruleData
         };
         if (native)
         {
-            string detail = !registered ? "unregistered or unverified module" : feature switch
+            string detail = !registered ? "unregistered or unverified module" : identity.Permit is not null
+                ? "session-scoped operation; per-operation guards required" : feature switch
             {
                 GameFeature.AbilityData => "registered ability table; live growth curve required",
                 GameFeature.AiTrees => "registered AI manager and stock tree; live node and parameter checks required",

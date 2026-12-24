@@ -164,4 +164,34 @@ public sealed class CommandRecoveryTests
             new(AdvancedTrial.Captivity, 1, 2), new(AdvancedTrial.Camera, 1), new(AdvancedTrial.Revival, 1, 2)
         }) Assert.Throws<InvalidOperationException>(() => target.Prepare(state));
     }
+
+    [Fact]
+    public void EachCommandNeedsItsOwnUnchangedEvidenceAndAReportIsNotAPermit()
+    {
+        var groups = Enum.GetValues<AdvancedTrial>().Where(k => AdvancedTrialPolicy.ReloadCommand(k).HasValue).ToArray();
+        Assert.Equal(9, groups.Length);
+        var checks = groups.Select(k => new AdvancedCheck(GameFeature.GameCalls, AdvancedTrialPolicy.ReloadCommand(k),
+            false, AdvancedState.Matched, new string('A', 64), 4, null)).ToArray();
+        var report = new AdvancedReview(GameBuildProfiles.NovemberNative.Id, BuildAdapter.November2026, DateTime.UtcNow, checks);
+        foreach (var kind in groups)
+        {
+            var row = Assert.Single(checks, c => AdvancedTrialPolicy.Includes(kind, c));
+            Assert.True(AdvancedTrialPolicy.Ready(report, kind));
+            Assert.False(AdvancedTrialPolicy.Ready(report with { Checks = [.. checks, row] }, kind));
+            foreach (var bad in new[] { row with { Reads = 0 }, row with { Reads = 7 }, row with { Evidence = new string('F', 64) },
+                row with { Failure = "missing" }, row with { State = AdvancedState.Changed },
+                row with { Verification = row.Verification with { Isolation = IsolationResult.Skipped } } })
+                Assert.False(AdvancedTrialPolicy.SameEvidence(report, report with { Checks = [bad] }, kind));
+            foreach (var pending in new[] { LiveCheckState.Unconfirmed, LiveCheckState.ReloadRequired, LiveCheckState.ReloadObserved })
+                Assert.All(report.Observe(_ => true, LiveCheckState.Passed, pending, kind).Checks,
+                    c => Assert.Equal(AdvancedAccess.Blocked, c.Verification.Access));
+            var observed = report.Observe(_ => true, LiveCheckState.Passed, LiveCheckState.Passed, kind);
+            Assert.Equal(row.Command, Assert.Single(observed.Checks, c => c.Verification.Access == AdvancedAccess.SessionChecks).Command);
+            Assert.False(Reader.HasPermit(kind));
+            Assert.False(GameCommandProfile.Supports(Reader, row.Command!.Value));
+            Assert.Null(GameCommandProfile.ForDispatch(Reader));
+            Assert.True(GameCommandProfile.Supports(November, row.Command.Value));
+            Assert.True(GameCommandProfile.Supports(Original, row.Command.Value));
+        }
+    }
 }

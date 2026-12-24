@@ -10,10 +10,10 @@ internal static partial class GameMemory
         new(0xAF520, 420, "B331F2FB55A5850FD6B5DB20509D05D9AF633D2B5C1A6281980DD0E2F63BEEF9")
     ];
 
-    // The new manager is tied to the exact executable and stock tree. Keep the legacy tree path independent.
+    // Both November paths require the exact stock tree and manager guards.
     internal static AiLiveTree[] ReadAiTrees(GameIdentity identity, AiTree[] file, string? stamp = null)
     {
-        if (!AiBuildProfile.IsNovember(identity))
+        if (!AiBuildProfile.IsNovember(identity) && !identity.ScopedAi)
             return ReadAi(identity, memory => AiMemory.Read(memory, identity.ModuleBase, file));
         if (stamp != AiBuildProfile.NovemberStock) throw new InvalidDataException(L.Ai.TreeChanged);
         RequirePlayingSession(identity);
@@ -38,7 +38,7 @@ internal static partial class GameMemory
     // Something read from the game's memory through IRecordMemory (the AI's numbers: AiMemory.Value, Differences).
     internal static T ReadAi<T>(GameIdentity identity, Func<IRecordMemory, T> read)
     {
-        if (!identity.Verified && !AiBuildProfile.IsNovember(identity)) throw new InvalidOperationException(L.Ai.Unverified);
+        if (!identity.Verified && !AiBuildProfile.IsNovember(identity) && !identity.ScopedAi) throw new InvalidOperationException(L.Ai.Unverified);
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChanged);
         GameCapabilities.Require(identity, GameFeature.AiTrees);
         IntPtr handle = OpenRead(identity.ProcessId);
@@ -60,6 +60,8 @@ internal static partial class GameMemory
     private static IReadOnlyList<string> ApplyProfiledAiEdits(GameIdentity identity, GameLayout? layout, IReadOnlyList<RecordEdit> edits)
     {
         if (layout is null) throw new InvalidOperationException(L.Errors.StateMoved);
+        if (identity.Permit is { } permit && (permit.Testing || !identity.HasPermit(AdvancedTrial.Ai)))
+            throw new InvalidOperationException(L.Ai.Unverified);
         var profile = LoadProfiledAi(identity);
         return WithProfiledEditSession(identity, layout, (handle, data) =>
             ApplyProfiledAiTransaction(handle, identity, layout, data, profile, edits));
@@ -67,15 +69,20 @@ internal static partial class GameMemory
 
     private sealed record ProfiledAi(AiTree[] Trees, AiGuideValue[] Values, IReadOnlyDictionary<AiSlot, int> Allowed);
 
-    private static ProfiledAi LoadProfiledAi(GameIdentity identity)
+    private static (AiTree[] Trees, string Stamp) ReadNovemberStock(GameIdentity identity)
     {
-        if (!AiBuildProfile.IsNovember(identity)) throw new InvalidOperationException(L.Ai.Unverified);
-        GameCapabilities.Require(identity, GameFeature.AiTrees);
         string executable = ExecutablePath(identity) ?? throw new InvalidOperationException(L.Errors.ProcessChanged);
         byte[] stock = File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(executable)!, AiTreeFile.RelativePath));
         string stamp = AiTreeFile.Stamp(stock);
         if (stamp != AiBuildProfile.NovemberStock) throw new InvalidDataException(L.Ai.TreeChanged);
-        AiTree[] trees = AiTreeFile.Parse(stock);
+        return (AiTreeFile.Parse(stock), stamp);
+    }
+
+    private static ProfiledAi LoadProfiledAi(GameIdentity identity)
+    {
+        if (!AiBuildProfile.IsNovember(identity) && !identity.ScopedAi) throw new InvalidOperationException(L.Ai.Unverified);
+        GameCapabilities.Require(identity, GameFeature.AiTrees);
+        var (trees, stamp) = ReadNovemberStock(identity);
         var values = AiBuildProfile.Values(AiBuildProfile.Pages(stamp, trees)).ToArray();
         var allowed = new Dictionary<AiSlot, int>();
         foreach (var value in values)
@@ -111,6 +118,12 @@ internal static partial class GameMemory
     internal static void RequireProfiledAiTargets(IRecordMemory memory, ulong module, AiTree[] trees,
         IReadOnlyDictionary<AiSlot, int> allowed, IReadOnlyList<RecordEdit> edits)
     {
+        RequireAiTargets(memory, module, AiBuildProfile.NovemberManager, trees, allowed, edits);
+    }
+
+    private static void RequireAiTargets(IRecordMemory memory, ulong module, ulong manager, AiTree[] trees,
+        IReadOnlyDictionary<AiSlot, int> allowed, IReadOnlyList<RecordEdit> edits)
+    {
         var cells = new HashSet<ulong>();
         foreach (var edit in edits)
         {
@@ -126,7 +139,7 @@ internal static partial class GameMemory
                     !allowed.TryGetValue(slot, out int maximum) || change.Value < 0 || change.Value > maximum)
                     throw new InvalidDataException(L.Ai.TreeChanged);
                 AiTree tree = trees[(int)slot.Tree];
-                ulong address = AiMemory.ReadNode(memory, module, AiBuildProfile.NovemberManager, tree, slot.Node);
+                ulong address = AiMemory.ReadNode(memory, module, manager, tree, slot.Node);
                 var actual = AiMemory.Locate(memory, tree.Nodes[slot.Node], address, slot.Param);
                 if (actual != (edit.Kind, edit.Address, edit.Expected.Length, field.Offset) ||
                     !cells.Add(checked(edit.Address + (ulong)field.Offset)))

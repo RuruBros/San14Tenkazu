@@ -38,6 +38,45 @@ public class CalendarTests
             CalendarEdits.Apply(this, Slot, State, Class, expected ?? Before, target ?? Target);
     }
 
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(29, 30)]
+    [InlineData(30, 29)]
+    public void GuardedClockRoundTripPreservesEveryByteOutsideTheDate(int day, int target)
+    {
+        var memory = new ClockMemory();
+        var expected = Before with { Date = Before.Date with { Day = day } };
+        expected.Date.Encode().CopyTo(memory.StateBytes, CalendarEdits.DateOffset);
+        var bytes = memory.StateBytes.ToArray();
+        var result = RoundTripChecks.Clock(memory, ClockMemory.Slot, ClockMemory.State, ClockMemory.Class, expected);
+        Assert.Equal(new GameClock(expected.Date with { Day = target }, expected.Hour), result);
+        Assert.Equal(bytes, memory.StateBytes);
+        Assert.Equal(2, memory.Writes);
+    }
+
+    [Fact]
+    public void ClockRoundTripRestoresAfterAdjacentDriftButNeverCertifiesIt()
+    {
+        var memory = new ClockMemory { AfterFirstWrite = m => m.StateBytes[CalendarEdits.DateOffset - 1]++ };
+        Assert.Throws<InvalidDataException>(() =>
+            RoundTripChecks.Clock(memory, ClockMemory.Slot, ClockMemory.State, ClockMemory.Class, Before));
+        Assert.Equal(Before, CalendarEdits.Read(memory, ClockMemory.Slot, ClockMemory.State, ClockMemory.Class));
+        Assert.Equal(2, memory.Writes);
+    }
+
+    [Fact]
+    public void ClockRoundTripNeverClobbersAnotherWorldOrAcceptsAFailedUndo()
+    {
+        var moved = new ClockMemory { AfterFirstWrite = m => m.StatePointer++ };
+        Assert.Throws<AggregateException>(() =>
+            RoundTripChecks.Clock(moved, ClockMemory.Slot, ClockMemory.State, ClockMemory.Class, Before));
+        Assert.Equal(1, moved.Writes);
+        var broken = new ClockMemory { FailRecovery = true };
+        Assert.Throws<AggregateException>(() =>
+            RoundTripChecks.Clock(broken, ClockMemory.Slot, ClockMemory.State, ClockMemory.Class, Before));
+        Assert.NotEqual(Before, CalendarEdits.Read(broken, ClockMemory.Slot, ClockMemory.State, ClockMemory.Class));
+    }
+
     [Fact]
     public void EveryAllowedDateAlsoPassesTheVerifiedNativeDateValidator()
     {

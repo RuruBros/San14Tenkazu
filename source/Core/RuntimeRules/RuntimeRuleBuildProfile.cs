@@ -8,10 +8,19 @@ internal sealed record RuntimeRuleBuildProfile(string ExeHash, uint ExecutableLi
 {
     private static readonly Lazy<RuntimeRuleBuildProfile> November = new(LoadNovember);
 
-    internal static RuntimeRuleBuildProfile? Find(GameIdentity identity) =>
-        identity.Modules is { Adapter: BuildAdapter.November2026, Patches.IsEmpty: false } ? November.Value : null;
+    internal static RuntimeRuleBuildProfile ForReview(GameEdition reference) =>
+        reference.Native.ExeSha256 == November.Value.ExeHash ? November.Value :
+            throw new InvalidDataException(L.Compatibility.Unavailable);
 
-    internal static bool Supports(GameIdentity identity) => identity.Modules is { Patches.IsEmpty: false };
+    internal static RuntimeRuleBuildProfile? Find(GameIdentity identity) =>
+        identity.Modules is { Adapter: BuildAdapter.November2026, Patches.IsEmpty: false } ||
+        identity.HasPermit(AdvancedTrial.Runtime) ? November.Value : null;
+
+    internal static bool Supports(GameIdentity identity) =>
+        identity.Modules is { Patches.IsEmpty: false } || identity.HasPermit(AdvancedTrial.Runtime);
+
+    internal static bool IsScopedChoice(RuntimeRuleSettings settings) =>
+        settings == RuntimeRuleSettings.Original || GameMemory.RuntimeVerificationModes().Contains(settings);
 
     internal static bool SupportsBuild(string build) => GameBuildProfiles.Registered(build) is { } edition &&
         GameModules.For(edition.Native) is { Patches.IsEmpty: false };
@@ -19,6 +28,7 @@ internal sealed record RuntimeRuleBuildProfile(string ExeHash, uint ExecutableLi
     internal static void RequireSettings(GameIdentity identity, RuntimeRuleSettings settings)
     {
         settings.Validate();
+        if (identity.HasPermit(AdvancedTrial.Runtime) && identity.Permit is { Testing: false } && IsScopedChoice(settings)) return;
         if (identity.Modules is not { Patches.IsEmpty: false } modules || !modules.Allows(settings))
             throw new InvalidDataException(L.Compatibility.Unavailable);
     }
