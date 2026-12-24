@@ -38,7 +38,7 @@ internal sealed partial class AiView
         content.Children.Add(Heading(L.AiExtensions.Scope));
         extensionScope.Items.Add(L.AiExtensions.AiAndDelegated); extensionScope.Items.Add(L.AiExtensions.AiOnly);
         content.Children.Add(extensionScope);
-        var note = Muted(L.AiExtensions.SavedNote); note.Margin = new W.Thickness(0, 16, 0, 10);
+        var note = Muted(game() is { ScopedAi: true } ? L.Compatibility.LiveAi : L.AiExtensions.SavedNote); note.Margin = new W.Thickness(0, 16, 0, 10);
         content.Children.Add(note); content.Children.Add(extensionState);
         extensionPage.Content = content;
         supplyProtection.IsChecked = extensionSaved.SupplyProtection;
@@ -63,19 +63,22 @@ internal sealed partial class AiView
 
     private void UpdateExtensionActions()
     {
-        supplyFailure.IsEnabled = extensionScope.IsEnabled = supplyProtection.IsChecked == true && !writing;
+        bool sessionOnly = game() is { ScopedAi: true };
+        supplyProtection.IsEnabled = !writing && (!sessionOnly || extensionGame() is { } allowed && allowed.HasPermit(AdvancedTrial.Extension));
+        supplyFailure.IsEnabled = extensionScope.IsEnabled = !sessionOnly && supplyProtection.IsChecked == true && !writing;
         if (!extensionSelected)
         {
             int count = boxes.Count(b => IsDraft(b.Key, b.Value));
-            apply.IsEnabled = !writing && GuidePending; apply.Badge = count;
+            apply.IsEnabled = !writing && GuidePending && (!sessionOnly || game() is { } id && id.HasPermit(AdvancedTrial.Ai));
+            apply.Badge = count;
             apply.Text = count > 0 ? $"{L.Ai.Apply} ({count:N0})" : L.Ai.Apply;
             apply.ToolTip = L.Ai.ApplyTip;
             return;
         }
         apply.Text = L.Ai.Apply;
         apply.Badge = ExtensionPending ? 1 : 0;
-        apply.IsEnabled = !writing && writeExtensions is not null && game() is { } identity &&
-            (identity.Verified || AiBuildProfile.IsNovember(identity)) && extensionRuntime is not null
+        apply.IsEnabled = !writing && writeExtensions is not null && extensionGame() is { } identity &&
+            (identity.Verified || AiBuildProfile.IsNovember(identity) || identity.HasPermit(AdvancedTrial.Extension)) && extensionRuntime is not null
             && (ExtensionPending || ExtensionDraft != extensionRuntime.Settings);
     }
 

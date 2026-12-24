@@ -35,7 +35,7 @@ internal sealed partial class EditorWindow
 
     private async Task OpenAiAsync()
     {
-        if (busy || game?.ReadOnly == true) return;
+        if (busy || !CanOpenAi) return;
         if (aiView is not null)
         {
             aiView.ShowSettings();
@@ -45,13 +45,13 @@ internal sealed partial class EditorWindow
         }
         if (LoadAiTrees() is not { } trees) return;
         AiExtensionSettings extensions;
-        try { extensions = ActiveAiExtensions.Load(aiStamp); }
+        try { extensions = game?.ReadOnly == true ? AiExtensionSettings.Default : ActiveAiExtensions.Load(aiStamp); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             ReportError(ex);
             return;
         }
-        var view = aiView = new AiView(trees, () => game, WriteAiAsync, extensions, WriteAiExtensionsAsync, aiStamp);
+        var view = aiView = new AiView(trees, AiViewIdentity, WriteAiAsync, extensions, WriteAiExtensionsAsync, aiStamp, ExtensionIdentity);
         view.ExpandedChanged += _ => map.ShowAi(view);
         view.CloseClicked += map.HideAi;
         map.ShowAi(aiView);
@@ -67,7 +67,7 @@ internal sealed partial class EditorWindow
                 ?? throw new DirectoryNotFoundException(AiTreeFile.RelativePath);
             byte[] data = File.ReadAllBytes(Path.Combine(folder, AiTreeFile.RelativePath));
             string stamp = AiTreeFile.Stamp(data);
-            if (game is { } attached && AiBuildProfile.IsNovember(attached) != (stamp == AiBuildProfile.NovemberStock))
+            if (game is { } attached && (AiBuildProfile.IsNovember(attached) || AiViewIdentity() is { ScopedAi: true }) != (stamp == AiBuildProfile.NovemberStock))
                 throw new InvalidDataException(L.Ai.TreeChanged);
             var parsed = AiTreeFile.Parse(data);
             _ = AiBuildProfile.Pages(stamp, parsed);
@@ -86,7 +86,9 @@ internal sealed partial class EditorWindow
     // A decision's numbers, as raw values, written after the question; then the numbers changed are kept.
     private async Task<bool> WriteAiAsync(string decision, IReadOnlyList<(AiGuideValue Value, int Raw)> requests)
     {
-        if (busy || game is not { } identity || aiTrees is not { } trees) return false;
+        if (busy || game is not { } reader || aiTrees is not { } trees) return false;
+        var identity = ForTrialGroup(reader, AdvancedTrial.Ai);
+        if (reader.ReadOnly && !identity.HasPermit(AdvancedTrial.Ai)) return false;
         EditPlan plan;
         try
         {
@@ -102,7 +104,7 @@ internal sealed partial class EditorWindow
             return false;
         }
         if (!plan.Refused && plan.Edits.Count > 0 && !ConfirmWrite(plan.Summary)) return false;
-        if (game != identity || !ReferenceEquals(aiTrees, trees)) return false;
+        if (game != reader || ForTrialGroup(reader, AdvancedTrial.Ai) != identity || !ReferenceEquals(aiTrees, trees)) return false;
         if (plan.Refused) { status.Text = plan.Refusal; return false; }
         bool written = plan.Edits.Count == 0 || await WriteAsync([.. plan.Edits]);
         if (written) MergeSnapshot();
@@ -114,7 +116,7 @@ internal sealed partial class EditorWindow
     // just written, whose earlier kept numbers no longer count (AiEdits.Keep).
     private async Task KeepAiAsync(IEnumerable<AiSlot> written)
     {
-        if (game is not { } identity || aiTrees is not { } trees) return;
+        if (game is not { } identity || identity.ReadOnly || aiTrees is not { } trees) return;
         string stamp = aiStamp;
         var adjustments = ActiveAiAdjustments;
         try
@@ -215,8 +217,8 @@ internal sealed partial class EditorWindow
 
     private async Task<bool> WriteAiExtensionsAsync(AiExtensionSettings settings)
     {
-        if (busy || layoutRecovering || game is not { } identity || aiTrees is not { } trees || layout is not { } found ||
-            !identity.Verified && !AiBuildProfile.IsNovember(identity)) return false;
+        if (busy || layoutRecovering || ExtensionIdentity() is not { } identity || aiTrees is not { } trees || layout is not { } found ||
+            !identity.Verified && !AiBuildProfile.IsNovember(identity) && !identity.HasPermit(AdvancedTrial.Extension)) return false;
         SetBusy(true, scanning: false);
         var stamp = aiStamp;
         AiExtensionSettings? before = null;
@@ -224,14 +226,15 @@ internal sealed partial class EditorWindow
         {
             before = await Task.Run(() => ReadAiExtensionSettings(identity, trees, stamp).Settings);
             AiExtensionStatus result = await Task.Run(() => ApplyAiExtensionSettings(identity, found, trees, stamp, settings));
-            ActiveAiExtensions.Save(stamp, settings);
+            if (identity.Permit is null) ActiveAiExtensions.Save(stamp, settings);
             AddLog(L.AiExtensions.Applied);
             AddLog(L.AiExtensions.Counts(result.Checks, result.RecoveryPlans, result.Returns, result.Holds));
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
+            InvalidDataException or System.ComponentModel.Win32Exception or RuntimeRuleRecoveryException)
         {
-            if (before is not null)
+            if (before is not null && identity.Permit is null)
             {
                 try
                 {
@@ -270,8 +273,11 @@ internal sealed partial class EditorWindow
     }
 
     private static AiExtensionStatus ReadAiExtensionSettings(GameIdentity identity, AiTree[] trees, string stamp) =>
-        AiBuildProfile.IsNovember(identity) ? GameMemory.ReadNovemberAiExtensions(identity, trees, stamp) : GameMemory.ReadAiExtensions(identity, trees);
+        AiBuildProfile.IsNovember(identity) || identity.HasPermit(AdvancedTrial.Extension) ? GameMemory.ReadNovemberAiExtensions(identity, trees, stamp) : GameMemory.ReadAiExtensions(identity, trees);
 
-    private static AiExtensionStatus ApplyAiExtensionSettings(GameIdentity identity, GameLayout layout, AiTree[] trees, string stamp, AiExtensionSettings settings) =>
-        AiBuildProfile.IsNovember(identity) ? GameMemory.ApplyNovemberAiExtensions(identity, layout, trees, stamp, settings) : GameMemory.ApplyAiExtensions(identity, trees, settings);
+    private AiExtensionStatus ApplyAiExtensionSettings(GameIdentity identity, GameLayout layout, AiTree[] trees, string stamp, AiExtensionSettings settings) =>
+        AiBuildProfile.IsNovember(identity) || identity.HasPermit(AdvancedTrial.Extension)
+            ? GameMemory.ApplyNovemberAiExtensions(identity, layout, trees, stamp, settings,
+                identity.Permit is null ? null : runtimeRuleFile.ReceiptPath(identity) + ".selector.dpapi")
+            : GameMemory.ApplyAiExtensions(identity, trees, settings);
 }

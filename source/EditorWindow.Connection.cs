@@ -26,6 +26,7 @@ internal sealed partial class EditorWindow
     private void BeginLayoutRecovery(string message)
     {
         if (!layoutRecovering) ++ruleRevision;
+        ClearCompatibility();
         layoutRecovering = true;
         status.Text = message;
         UpdateControls();
@@ -48,7 +49,10 @@ internal sealed partial class EditorWindow
     {
         if (data.Session is { } session) ObserveSession(identity, session);
         bool replaced = !layout!.SameStorage(found);
+        if (replaced || PlayState(snapshot) != PlayState(data)) ClearAdvancedReview();
         if (replaced) undoHistory.RemoveAll(h => h.Rule is null);
+        if (compatibilityReview is { } review && !review.Scope.Matches(identity, found, data.Session))
+            ClearCompatibility();
         layout = found;
         if (layoutRecovering)
             status.Text = ConnectedStatus(identity);
@@ -75,6 +79,7 @@ internal sealed partial class EditorWindow
     {
         ObserveSession(identity, session);
         connectionWaitingForSession = true;
+        ClearAdvancedReview();
         // Keep the card whose draft is tracked now. When disconnecting failed and live reads recovered, the flag is
         // still set while the user opens another card; that card's draft must be retained as well.
         if (OpenEditor is { Pending: > 0 } open) disconnectedEditors.Add(open);
@@ -90,6 +95,7 @@ internal sealed partial class EditorWindow
         FillLists();
         demoNoticed = false;
         if (!await DisconnectAsync(null) && !connectionClosed && game is not null) liveTimer.Start();
+        compatibilityNotice = session.WaitingMessage;
         AutomaticNotice(session.WaitingMessage);
     }
 
@@ -214,6 +220,7 @@ internal sealed partial class EditorWindow
     private async Task ActivateConnectionAsync(GameIdentity identity, GameLayout found, GameSnapshot data)
     {
         game = identity;
+        compatibilityNotice = null;
         layout = found;
         snapshot = data;
         if (runtimeRulesWindow is { } rulesWindow)
@@ -242,7 +249,12 @@ internal sealed partial class EditorWindow
     // A close, disconnect or session change can run between any two awaits.
     private async Task ReapplyConnectionSettingsAsync(GameIdentity identity, bool retry, bool initial = false)
     {
-        if (identity.ReadOnly) return;
+        if (identity.ReadOnly)
+        {
+            await ReviewConnectionAsync(identity, retry);
+            _ = ReviewAdvancedAsync(identity);
+            return;
+        }
         if (initial && IsActiveConnection(identity)) await ReapplyAiAsync();
         if (IsActiveConnection(identity)) await ReapplyRuntimeRulesAsync(retry);
         if (IsActiveConnection(identity)) await ReapplyEnvironmentAsync(retry);
@@ -251,6 +263,7 @@ internal sealed partial class EditorWindow
             ruleTimer.Start();
             await PollRulesAsync();
         }
+        _ = ReviewAdvancedAsync(identity);
     }
 
     private async Task ReloadAsync()
@@ -269,6 +282,7 @@ internal sealed partial class EditorWindow
             var held = await Task.Run(() => GameMemory.InspectFields(identity));
             var data = await Task.Run(() => GameMemory.ReadSnapshot(identity, found));
             if (connectionClosed || game != identity) return;
+            ClearCompatibility();
             unavailableFields = held;
             snapshot = data;
             if (!layout.SameStorage(found)) undoHistory.RemoveAll(h => h.Rule is null);
@@ -301,7 +315,7 @@ internal sealed partial class EditorWindow
     // Keeps the map and the current values live while the game runs.
     private async Task LiveRefreshAsync()
     {
-        if (connectionClosed || busy || refreshing || game is null || layout is null) return;
+        if (connectionClosed || busy || refreshing || reviewingCompatibility || game is null || layout is null) return;
         if (map.IsMoving) { liveRefreshDeferred = true; return; }
         liveRefreshDeferred = false;
         refreshing = true;
@@ -380,6 +394,7 @@ internal sealed partial class EditorWindow
             map.HighlightForce = 0;
             history.Clear();
             historyAt = -1;
+            ClearCompatibility();
             game = null;
             aiRetry.Stop();
             liveRefreshDeferred = false;

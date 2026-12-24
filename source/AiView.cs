@@ -101,12 +101,15 @@ internal sealed partial class AiView : WC.DockPanel
 
     private readonly IReadOnlyList<AiGuidePage> pages;
     private readonly string? stockStamp;
+    private readonly Func<GameIdentity?> extensionGame;
 
     internal AiView(AiTree[] trees, Func<GameIdentity?> game, Func<string, IReadOnlyList<(AiGuideValue Value, int Raw)>, Task<bool>> write,
-        AiExtensionSettings? extensions = null, Func<AiExtensionSettings, Task<bool>>? writeExtensions = null, string? stockStamp = null)
+        AiExtensionSettings? extensions = null, Func<AiExtensionSettings, Task<bool>>? writeExtensions = null, string? stockStamp = null,
+        Func<GameIdentity?>? extensionGame = null)
     {
         this.trees = trees;
         this.game = game;
+        this.extensionGame = extensionGame ?? game;
         this.write = write;
         this.writeExtensions = writeExtensions;
         this.stockStamp = stockStamp;
@@ -196,6 +199,7 @@ internal sealed partial class AiView : WC.DockPanel
             Disconnect();
             return;
         }
+        var extension = extensionGame();
         reread.IsEnabled = false;
         status.Text = L.Ai.LiveReading;
         try
@@ -206,14 +210,16 @@ internal sealed partial class AiView : WC.DockPanel
                 int differ = GameMemory.ReadAi(identity, memory => read.Sum(t => AiMemory.Differences(memory, t).Count));
                 try
                 {
-                    AiExtensionStatus state = AiBuildProfile.IsNovember(identity)
-                        ? GameMemory.ReadNovemberAiExtensions(identity, trees, stockStamp!) : GameMemory.ReadAiExtensions(identity, trees);
+                    if (extension is not { } target || target.ReadOnly)
+                        return (read, differ, (AiExtensionStatus?)null, L.Compatibility.AdvancedBlocked);
+                    AiExtensionStatus state = AiBuildProfile.IsNovember(target) || target.HasPermit(AdvancedTrial.Extension)
+                        ? GameMemory.ReadNovemberAiExtensions(target, trees, stockStamp!) : GameMemory.ReadAiExtensions(target, trees);
                     return (read, differ, (AiExtensionStatus?)state, (string?)null);
                 }
                 catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
                 { return (read, differ, (AiExtensionStatus?)null, ex.Message); }
             });
-            if (game() != identity) return;
+            if (game() != identity || extensionGame() != extension) return;
             live = read;
             extensionRuntime = extensions;
             extensionReadError = extensionError;
@@ -246,7 +252,7 @@ internal sealed partial class AiView : WC.DockPanel
         guide.Children.Clear();
         guide.Children.Add(new WC.TextBlock { Text = AiLabels.Decision(page.Decision), FontSize = CardSkin.FontSize + 3, FontWeight = W.FontWeights.Bold });
         guide.Children.Add(new WC.TextBlock { Text = page.Summary, TextWrapping = W.TextWrapping.Wrap, Foreground = CardSkin.InkMuted, Margin = new W.Thickness(0, 4, 0, 6) });
-        bool connected = live is not null && game() is not null;
+        bool connected = live is not null && game() is { } id && (id.Permit is null || id.HasPermit(AdvancedTrial.Ai));
         foreach (AiGuideSection section in page.Sections)
         {
             guide.Children.Add(new WC.TextBlock { Text = section.Heading, FontWeight = W.FontWeights.Bold, TextWrapping = W.TextWrapping.Wrap, Margin = new W.Thickness(0, 12, 0, 4) });

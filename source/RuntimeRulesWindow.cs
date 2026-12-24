@@ -8,6 +8,21 @@ internal sealed class RuntimeRulesWindow : W.Window
     internal string TargetBuild { get; init; } = GameBuildProfiles.Current.ExeSha256;
     private bool known;
     private bool offline;
+    private bool sessionOnly;
+    internal bool SessionOnly
+    {
+        get => sessionOnly;
+        set
+        {
+            if (sessionOnly == value) return;
+            sessionOnly = value;
+            saved = null;
+            savedStatus.Text = value ? L.Compatibility.LiveRuntime : "";
+            ConvertProgress.IsChecked = !value;
+            Apply.Text = value ? L.Ai.Apply : L.GameSettingsUi.Apply;
+            SetBusy(false);
+        }
+    }
     private readonly WC.TextBlock applied = new() { TextWrapping = W.TextWrapping.Wrap, Margin = new W.Thickness(0, 6, 0, 14) };
     private readonly WC.TextBlock pending = new() { TextWrapping = W.TextWrapping.Wrap, Margin = new W.Thickness(0, 8, 0, 0) };
     private RuntimeRuleSettings? current;
@@ -15,7 +30,7 @@ internal sealed class RuntimeRulesWindow : W.Window
     private RuntimeRulePreference? saved;
     private readonly WC.TextBlock savedStatus = new() { TextWrapping = W.TextWrapping.Wrap, Margin = new W.Thickness(0, 0, 0, 12) };
     internal bool HasPendingChanges => (offline || saved is not null || current is not null)
-        && (Selection != (saved?.Settings ?? current ?? RuntimeRuleSettings.Original) || ConvertProgress.IsChecked != (saved?.ConvertExperience ?? true));
+        && (Selection != (saved?.Settings ?? current ?? RuntimeRuleSettings.Original) || !SessionOnly && ConvertProgress.IsChecked != (saved?.ConvertExperience ?? true));
     internal readonly WC.CheckBox Traits = new() { Content = L.GameSettingsUi.TraitsNine, Margin = new W.Thickness(0, 12, 0, 12) };
     internal readonly WC.CheckBox TraitList = new() { Content = L.GameSettingsUi.TraitListNine, Margin = new W.Thickness(0, 0, 0, 12) };
     internal readonly WC.ComboBox Ability = new() { ItemsSource = new[] { L.GameSettingsUi.AbilityOriginal, L.GameSettingsUi.AbilityCapTwoHundred, L.GameSettingsUi.AbilityGrowthTwoHundred }, MinWidth = 320 };
@@ -107,7 +122,12 @@ internal sealed class RuntimeRulesWindow : W.Window
     internal void SetBusy(bool busy)
     {
         Traits.IsEnabled = TraitList.IsEnabled = Ability.IsEnabled = ConvertProgress.IsEnabled = Apply.IsEnabled = Restore.IsEnabled = !busy && (known || offline);
-        Import.IsEnabled = !busy && known && !offline;
+        if (SessionOnly) ConvertProgress.IsEnabled = false;
+        Import.IsEnabled = !busy && known && !offline && !SessionOnly;
     }
-    internal void SetOffline(bool value) => offline = value;
+    internal void SetOffline(bool value)
+    {
+        SessionOnly = false;
+        offline = value;
+    }
 }

@@ -98,6 +98,88 @@ internal static partial class RenderChecks
                     .All(name => !Field<PlateButton>(editor, name).IsEnabled) &&
                 !((PlateButton)typeof(EditorCard).GetField("apply", Hidden)!.GetValue(officer)!).IsEnabled,
                 "unregistered-reader-permits-refresh-without-writes-or-version-settings");
+            var sample = TestGame.CompatibilitySample();
+            var storageLayout = new GameLayout(GameBuildProfiles.NovemberNative.Layout.Tables(0x100000),
+                1, 2, 344, 3, 1001, 4, 5, 110, [6], [7], 8, 0, 9);
+            var probe = CompatibilityReview.Inspect(reader, storageLayout, sample, TestGame.CompatibilitySample(),
+                GameCatalog.Empty, g => g != identity.DataProfile!.Fields[CityFields.Scale]);
+            var tables = new TacticFixture();
+            var readAccess = ruleAccess with
+            {
+                Read = _ => tables.Formations.Snapshot(),
+                ReadTactics = _ => tables.Snapshot()
+            };
+            var stable = EditorWindow.StableRuleTables(readAccess, reader.ForData(probe));
+            Check(stable.SetEquals([GameFeature.RuleTables, GameFeature.Tactics]) && tables.Writes == 0,
+                "automatic-table-review-uses-only-stable-reads");
+            int calls = 0;
+            var changed = EditorWindow.StableRuleTables(readAccess with { ReadTactics = _ =>
+            {
+                if (++calls == 2) { tables.Array = tables.Vectors + 0x1000000; tables.Load(); }
+                return tables.Snapshot();
+            } }, reader.ForData(probe));
+            Check(changed.SetEquals([GameFeature.RuleTables]) && tables.Writes == 0, "automatic-table-review-holds-only-moved-tactics");
+            var approval = probe.Complete(stable, new string('A', 64), null);
+            Set("compatibilityReview", approval); Set("snapshot", sample); Set("layout", storageLayout);
+            Set("checks", GameChecks.Run(sample, GameCatalog.Empty)); Set("writesAllowed", true);
+            Call(editor, "UpdateControls");
+            Check(Call(editor, "FieldWriteBlock", (object)new[] { CityFields.Gold }) is null &&
+                Call(editor, "FieldWriteBlock", (object)new[] { CityFields.Scale }) is string &&
+                Call(editor, "FieldWriteBlock", (object)new[] { OfficerFields.Spouse }) is string,
+                "automatic-approval-limits-editing-to-checked-fields");
+            Check(new[] { "runtimeRulesButton", "environmentButton", "unlockButton", "playButton" }
+                .All(name => !Field<PlateButton>(editor, name).IsEnabled) && !Field<PlateButton>(editor, "batchSurrenderButton").IsEnabled,
+                "automatic-approval-does-not-enable-native-or-runtime-actions");
+            var passive = GameMemory.InspectAdvanced(reader, storageLayout, (_, _) => throw new IOException(),
+                (_, _, _) => { }, () => throw new FileNotFoundException());
+            var display = passive.Checks.Select((c, i) => c with { State = (AdvancedState)(i % 4) }).ToArray();
+            int clock = Array.FindIndex(display, c => c.Command == GameCommand.Calendar);
+            display[clock] = display[clock] with
+            {
+                State = AdvancedState.Matched,
+                Verification = display[clock].Verification with { Isolation = new(IsolationState.Restored, 1) }
+            };
+            Set("advancedReview", passive with { Checks = display });
+            Call(editor, "UpdateControls");
+            var rows = ((IEnumerable<CompatibilityRow>)Call(editor, "CompatibilityRows")!).ToArray();
+            var advanced = rows.TakeLast(18).ToArray();
+            Check(advanced.Select(r => r.Name).Distinct().Count() == 18 &&
+                advanced.All(r => r.Status != L.Compatibility.Allowed && !string.IsNullOrEmpty(r.Detail)) &&
+                advanced[0].Status == L.Compatibility.ProbeMatch && advanced[1].Status == L.Compatibility.ProbeDifferent &&
+                advanced[2].Status == L.Compatibility.ProbeUnavailable && advanced[3].Status == L.Compatibility.ProbeChanged &&
+                !Field<PlateButton>(editor, "batchSurrenderButton").IsEnabled &&
+                !Field<PlateButton>(editor, "runtimeRulesButton").IsEnabled,
+                "advanced-review-displays-evidence-without-granting-execution");
+            Check(advanced[clock].Detail.Contains(L.Compatibility.IsolationRestored(1)) &&
+                advanced.All(r => r.Detail.Contains(L.Compatibility.AdvancedBlocked)) &&
+                rows.Any(r => r.Detail == L.Compatibility.AdvancedHint),
+                "isolated-rollback-never-grants-live-access");
+            var report = new CompatibilityWindow(reader.ExeHash, rows, true);
+            report.Measure(new W.Size(740, 610)); report.Arrange(new W.Rect(0, 0, 740, 610)); report.UpdateLayout();
+            Check(rows.Any(r => r.Name == L.Compatibility.FieldCity && r.Status == L.Compatibility.Allowed) &&
+                rows.Any(r => r.Name == L.Compatibility.FieldCity && r.Status == L.Compatibility.Held) &&
+                rows.Any(r => r.Name == L.Compatibility.Extra && r.Status == L.Compatibility.Held) &&
+                report.Content is WC.DockPanel, "compatibility-window-shows-accepted-and-held-groups");
+            report.Close();
+            var live = (passive with { Checks = display }).Observe(c => c.Command == GameCommand.Calendar,
+                LiveCheckState.Passed, LiveCheckState.ReloadRequired);
+            Set("advancedReview", live);
+            Call(editor, "UpdateControls");
+            var observed = ((IEnumerable<CompatibilityRow>)Call(editor, "CompatibilityRows")!).Single(r => r.Name == L.Compatibility.CmdCalendar);
+            Check(observed.Detail.Contains(L.Compatibility.LivePassed) && observed.Detail.Contains(L.Compatibility.ReloadRequired) &&
+                observed.Detail.Contains(L.Compatibility.AdvancedBlocked) && !Field<PlateButton>(editor, "calendarButton").IsEnabled,
+                "reload-required-never-authorizes-commands");
+            var scoped = new RuntimeRulesWindow(RuntimeRuleSettings.Original, offline: false) { SessionOnly = true };
+            scoped.SetBusy(true); scoped.SetBusy(false);
+            Check(scoped.Apply.IsEnabled && scoped.Restore.IsEnabled && !scoped.HasPendingChanges &&
+                !scoped.ConvertProgress.IsEnabled && scoped.ConvertProgress.IsChecked == false && !scoped.Import.IsEnabled,
+                "scoped-runtime-options-exclude-settings-and-officer-writes");
+            scoped.ShowSettings(null);
+            Check(!scoped.Apply.IsEnabled && !scoped.Restore.IsEnabled, "unknown-runtime-cannot-apply-or-restore");
+            scoped.Close();
+            Call(editor, "ClearCompatibility"); Call(editor, "UpdateControls");
+            Check(Field<AdvancedReview?>(editor, "advancedReview") is null, "lost-review-clears-advanced-evidence");
+            Check(Call(editor, "FieldWriteBlock", (object)new[] { CityFields.Gold }) is string, "lost-review-revokes-field-access");
             Set("game", identity); Set("writesAllowed", true);
             Set("snapshot", null); Call(editor, "UpdateControls");
             Check(!Field<PlateButton>(editor, "unlockButton").IsEnabled && !Field<PlateButton>(editor, "rulesImportButton").IsEnabled,

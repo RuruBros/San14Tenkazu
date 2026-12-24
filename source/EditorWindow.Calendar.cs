@@ -6,7 +6,7 @@ internal sealed partial class EditorWindow
 
     private void UpdateCalendarControls(bool connected)
     {
-        bool supported = game is { } identity && GameMemory.SupportsCalendar(identity);
+        bool supported = game is { } identity && GameMemory.SupportsCalendar(ForTrialGroup(identity, AdvancedTrial.Calendar));
         calendarButton.IsEnabled = !busy && connected && supported && layout is { State: not 0 } &&
             snapshot is { Date: { } date, Hour: >= 0 and <= 23 } && new GameCalendarDate(date.Year, date.Month, date.Day).IsValid;
         calendarButton.ToolTip = game is not null && !supported ? L.Calendar.VerifiedOnly : L.Calendar.Tip;
@@ -14,8 +14,9 @@ internal sealed partial class EditorWindow
 
     private async Task ChangeCalendarAsync()
     {
-        if (!CanWrite(out _) || game is not { } identity || !GameMemory.SupportsCalendar(identity) ||
-            layout is not { State: not 0 } found) return;
+        if (!CanWrite(out _) || game is not { } reader || layout is not { State: not 0 } found) return;
+        var identity = ForTrialGroup(reader, AdvancedTrial.Calendar);
+        if (!GameMemory.SupportsCalendar(identity)) return;
         SetBusy(true, scanning: false);
         try
         {
@@ -23,7 +24,7 @@ internal sealed partial class EditorWindow
             var dialog = new CalendarDialog(before.Date) { Owner = this };
             if (dialog.ShowDialog() != true || dialog.Target is not { } target) return;
             AddLog(L.Calendar.Requested(identity.ProcessId, $"0x{found.State:X}", before.Date, target, before.Hour));
-            GameClock after = await RunNativeCommandAsync(NativeCommandKind.Calendar, identity, found, target,
+            GameClock after = await RunNativeCommandAsync(NativeCommandKind.Calendar, reader, found, target,
                 () => GameMemory.ChangeCalendar(identity, found, before, target));
             status.Text = L.Calendar.Completed(after.Date, after.Hour);
             AddLog(status.Text);

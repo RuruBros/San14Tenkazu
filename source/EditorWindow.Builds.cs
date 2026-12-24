@@ -50,11 +50,12 @@ internal sealed partial class EditorWindow
 
     private string? FieldWriteBlock(IEnumerable<FieldDef> fields)
     {
-        if (game?.DataProfile is not { } profile) return WriteBlock(fields.Select(GameChecks.GroupOf));
+        if (EditingProfile is not { } profile) return WriteBlock(fields.Select(GameChecks.GroupOf));
         if (layoutRecovering || snapshot is null) return L.Connection.SessionWaiting;
         var requested = fields.ToArray();
         if (requested.Length > 0 && requested.All(field => field.Record is RecordKind.AiNode or RecordKind.AiArgs) &&
-            game is { } identity && AiBuildProfile.IsNovember(identity) && aiStamp == AiBuildProfile.NovemberStock)
+            game is { } identity && (AiBuildProfile.IsNovember(identity) || ForTrialGroup(identity, AdvancedTrial.Ai).HasPermit(AdvancedTrial.Ai)) &&
+            aiStamp == AiBuildProfile.NovemberStock)
             return GameChecks.WriteBlock(false, writesAllowed, checks, []);
         if (unavailableFields is { } missing && requested.FirstOrDefault(missing.Contains) is { } unavailable)
             return L.Connection.FieldNotVerified(unavailable.Label);

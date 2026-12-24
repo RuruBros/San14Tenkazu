@@ -23,13 +23,14 @@ internal sealed partial class EditorWindow
 
     private async Task GoToTileAsync(int tile, string place)
     {
-        if (busy || game is not { } identity || layout is not { } found || snapshot is null) return;
+        if (busy || game is not { } reader || layout is not { } found || snapshot is null) return;
+        var identity = ForTrialGroup(reader, AdvancedTrial.Camera);
         if (!GameCommandProfile.Supports(identity, GameCommand.Camera)) { status.Text = L.Calls.WhyUnverified; return; }
         // One game call at a time (writes call the game too): busy for the moment it takes.
         SetBusy(true, scanning: false);
         try
         {
-            string? why = await RunNativeCommandAsync(NativeCommandKind.Camera, identity, found, tile,
+            string? why = await RunNativeCommandAsync(NativeCommandKind.Camera, reader, found, tile,
                 () => GameMemory.ShowTileInGame(identity, tile));
             status.Text = why is null ? L.Card.WentTo(place) : L.Card.NotWent(why);
             if (why is not null) AddLog(status.Text);

@@ -140,8 +140,8 @@ internal sealed partial class EditorWindow
     private string ruleNotice = "";
     private string ruleFailures = "";
 
-    private static bool SupportsRuleTables(GameIdentity identity) =>
-        identity.Verified || identity.DataProfile is { RuleGuards.IsDefaultOrEmpty: false };
+    private bool SupportsRuleTables(GameIdentity identity) =>
+        identity.Verified || DataIdentity(identity).DataProfile is { RuleGuards.IsDefaultOrEmpty: false };
 
     private RuleProfileFile RuleFileFor(GameIdentity identity)
     {
@@ -178,6 +178,8 @@ internal sealed partial class EditorWindow
             if (ruleAccess.Pace(identity, currentLayout with { State = state.State }) != GamePace.Paused)
                 throw new InvalidOperationException(L.Rules.PauseFirst);
             string hash = readDataset(identity);
+            if (identity.ReadOnly && compatibilityReview?.Dataset != hash)
+                throw new IOException(L.Compatibility.RuleDatasetChanged);
             var confirmed = ReadRules(identity);
             if (!state.SameValues(confirmed)) throw new InvalidOperationException(L.Rules.Stale);
             var candidate = buildFile.UnboundLegacy(hash);
@@ -208,7 +210,7 @@ internal sealed partial class EditorWindow
 
     private async void OnRuleAutoChanged(bool enabled)
     {
-        if (connectionClosed || busy || ruleKept?.Profile is not { } profile) return;
+        if (connectionClosed || busy || game?.ReadOnly == true || ruleKept?.Profile is not { } profile) return;
         await WriteRuleAsync([], profile with { AutoApply = enabled }, L.Rules.AutoApply);
     }
 
@@ -308,6 +310,7 @@ internal sealed partial class EditorWindow
                 if (!baseline.Build.Equals(identity.ExeHash, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException(L.Rules.Incompatible);
                 baseline = AddNewBaselines(baseline, verified);
+                if (identity.ReadOnly) baseline = baseline with { AutoApply = false };
                 BeginWrite();
                 string previousStamp = read.Stamp;
                 read = await Task.Run(() => WithRuleDataset(identity, () => file.Save(baseline, previousStamp)));
@@ -322,7 +325,7 @@ internal sealed partial class EditorWindow
             var values = state.Values;
             var plan = profile.Reapply(values, state.Has);
             string notice = string.Join(",", plan.Conflicts.Select(k => $"{k.Table}:{k.Record}:{k.Field}:{values.GetValueOrDefault(k)}"));
-            if (profile.AutoApply && plan.Apply.Length > 0 && !RulesPending)
+            if (!identity.ReadOnly && profile.AutoApply && plan.Apply.Length > 0 && !RulesPending)
             {
                 GamePace pace = await Task.Run(() => ruleAccess.Pace(identity, currentLayout with { State = state.State }));
                 if (!Current()) return;
@@ -510,7 +513,7 @@ internal sealed partial class EditorWindow
             .ToList();
     }
 
-    private RuleReadState ReadRules(GameIdentity identity) => ReadAvailableRules(ruleAccess, identity);
+    private RuleReadState ReadRules(GameIdentity identity) => ReadAvailableRules(ruleAccess, DataIdentity(identity));
 
     internal static RuleReadState ReadAvailableRules(RuleGameAccess access, GameIdentity identity)
     {
@@ -672,6 +675,7 @@ internal sealed partial class EditorWindow
     private static RuleChange[] Reverse(RuleChange[] changes) => changes.Select(c => c with { Before = c.After, After = c.Before }).ToArray();
     private RuleReadState ApplyRules(GameIdentity identity, RuleReadState expected, RuleChange[] changes)
     {
+        identity = DataIdentity(identity);
         RuleChange[] formations = changes.Where(c => c.Key.Table == "formation").ToArray(), tactics = changes.Where(c => c.Key.Table == "tactic").ToArray(),
             policies = changes.Where(c => c.Key.Table is "policy" or "policyeffect").ToArray(), offices = changes.Where(c => c.Key.Table == "office").ToArray();
         RuleChange[] ranks=changes.Where(c => c.Key.Table=="rank").ToArray();

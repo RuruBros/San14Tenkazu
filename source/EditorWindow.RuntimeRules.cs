@@ -20,12 +20,14 @@ internal sealed partial class EditorWindow
             try
             {
                 var identity = game;
-                var state = identity is { } connected && RuntimeRuleBuildProfile.Supports(connected)
-                    ? await Task.Run(() => runtimeRuleAccess.Read(connected)) : null;
-                if (game != identity || busy) return;
+                var connected = identity is { } id ? ForTrialGroup(id, AdvancedTrial.Runtime) : (GameIdentity?)null;
+                var state = connected is { } authorized && RuntimeRuleBuildProfile.Supports(authorized)
+                    ? await Task.Run(() => runtimeRuleAccess.Read(authorized)) : null;
+                if (game != identity || busy || identity is { } reader && connected != ForTrialGroup(reader, AdvancedTrial.Runtime)) return;
                 string build = identity?.ExeHash ?? gamePreparationAccess.Build();
                 var window = new RuntimeRulesWindow(state, offline: identity is null) { Owner = this, TargetBuild = build };
-                var preference = runtimeRuleFile.ForBuild(build).Read();
+                window.SessionOnly = connected?.Permit is not null;
+                var preference = window.SessionOnly ? null : runtimeRuleFile.ForBuild(build).Read();
                 if (preference is not null) { preference.CheckBuild(build); window.ShowSaved(preference, select: true); }
                 runtimeRulesWindow = window;
                 runtimeRulesIdentity = identity;
@@ -57,9 +59,14 @@ internal sealed partial class EditorWindow
             catch (Exception error) { window.Status.Text = error.Message; ReportError(error); }
             return;
         }
-        if (game is not { } identity || !RuntimeRuleBuildProfile.Supports(identity) || layout is null) return;
+        if (game is not { } identity || !CanOpenRuntime(identity) || layout is null) return;
         if (runtimeRulesIdentity != identity) { window.Status.Text = L.GameSettingsUi.ConnectionChanged; return; }
         if (HasPendingEdits) { window.Status.Text = L.GameSettingsUi.PendingEdits; return; }
+        if (identity.ReadOnly)
+        {
+            await ChangeSessionRuntimeRules(window, ForTrialGroup(identity, AdvancedTrial.Runtime), layout, settings);
+            return;
+        }
         bool convert = window.ConvertProgress.IsChecked == true;
         var preferences = runtimeRuleFile.For(identity);
         runtimeRulesChanging = true; ++ruleRevision; SetBusy(true, scanning: false); window.SetBusy(true);
@@ -84,6 +91,40 @@ internal sealed partial class EditorWindow
         }
         catch (Exception error) { runtimeRuleFailure = identity; window.Status.Text = error.Message; ReportError(error); }
         finally { runtimeRulesChanging = false; SetBusy(false, scanning: false); window.SetBusy(false); }
+    }
+
+    private async Task ChangeSessionRuntimeRules(RuntimeRulesWindow window, GameIdentity id, GameLayout found, RuntimeRuleSettings settings)
+    {
+        if (!window.SessionOnly || !id.HasPermit(AdvancedTrial.Runtime)) return;
+        runtimeRulesChanging = true;
+        ++ruleRevision;
+        SetBusy(true, scanning: false);
+        window.SetBusy(true);
+        try
+        {
+            RuntimeRuleBuildProfile.RequireSettings(id, settings);
+            if (await Task.Run(() => runtimeRuleAccess.Pace(id, found)) != GamePace.Paused)
+                throw new InvalidOperationException(L.Connection.EditPauseRequired);
+            string receipt = runtimeRuleFile.ReceiptPath(id);
+            var result = await Task.Run(() => runtimeRuleAccess.Apply(id, settings, receipt, false, false));
+            id.Permit!.RequireCurrent(id, result.Layout, result.Snapshot.Session);
+            if (result.Snapshot.RuntimeRules != settings) throw new InvalidOperationException(L.RuntimeErrors.TraitRuleStateChanged);
+            FollowRuntimeRuleResult(result);
+            window.ShowSettings(settings);
+            window.Status.Text = L.Compatibility.LiveRuntime;
+            AddLog(L.Compatibility.AdvancedSession + " " + receipt + ".runtime.dpapi");
+        }
+        catch (Exception error)
+        {
+            window.Status.Text = error.Message;
+            ReportError(error);
+        }
+        finally
+        {
+            runtimeRulesChanging = false;
+            SetBusy(false, scanning: false);
+            window.SetBusy(false);
+        }
     }
 
     private static IEnumerable<string> RestoreNotices(RuntimeRuleApplyResult result)

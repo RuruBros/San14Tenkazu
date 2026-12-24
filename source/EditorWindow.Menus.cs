@@ -41,7 +41,7 @@ internal sealed partial class EditorWindow
             };
             return item;
         }
-        foreach (PlateButton option in new[] { BuildRuntimeRulesMenu(), BuildEnvironmentMenu(), BuildRulesImportMenu(),
+        foreach (PlateButton option in new[] { BuildRuntimeRulesMenu(), BuildEnvironmentMenu(), BuildRulesImportMenu(), BuildCompatibilityMenu(),
             FileMenu(L.FileComparison.Title, directory => new FormationComparisonWindow(directory)),
             FileMenu(L.FileExport.Title, directory => new RuleFileExportWindow(directory)),
             FileMenu(L.InstallationAudit.Title, directory => new InstallationDiagnosticsWindow(directory)) })

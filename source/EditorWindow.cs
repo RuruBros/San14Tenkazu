@@ -357,18 +357,18 @@ internal sealed partial class EditorWindow : W.Window
     {
         UpdateSeasonControls();
         bool connected = snapshot is not null && !layoutRecovering;
-        var profile = game?.DataProfile;
+        var profile = EditingProfile;
         bool dataEditable = !busy && connected && (profile is null || writesAllowed);
         bool CanRun(GameCommand command) => dataEditable && game is { } identity && GameCommandProfile.Supports(identity, command);
         UpdateCalendarControls(connected);
         connectButton.IsEnabled = !busy && !automaticGameChecking;
         UpdateRegisteredButton();
         reloadButton.IsEnabled = !busy && connected;
-        runtimeRulesButton.IsEnabled = !busy && !automaticGameChecking && (game is not { } attached || RuntimeRuleBuildProfile.Supports(attached));
+        runtimeRulesButton.IsEnabled = !busy && !automaticGameChecking && (game is not { } attached || CanOpenRuntime(attached));
         if (rulesImportButton is { } import)
             import.IsEnabled = !busy && connected && !RulesPending && ruleKept?.Profile is { } baseline &&
                 game is { } rulesIdentity && SupportsRuleTables(rulesIdentity) && ImportTables(rulesIdentity, VisibleRules(), baseline).Count > 0;
-        map.AiEnabled = !busy && game?.ReadOnly != true;
+        map.AiEnabled = !busy && CanOpenAi;
         // [검색 취소] only matters while the slow memory search runs; during [일괄 부활] the same button stops the batch.
         bool batchRunning = batchStop is not null;
         cancelButton.Visibility = busy && (scanCancellation is not null || batchRunning) ? W.Visibility.Visible : W.Visibility.Collapsed;
@@ -393,21 +393,21 @@ internal sealed partial class EditorWindow : W.Window
             });
         lists.ApplyEnabled = dataEditable;
         formationEditor.ApplyEnabled = !busy && connected && ruleSnapshot is not null && ruleKept?.Profile is not null;
-        formationEditor.SetAvailable(!busy && connected && ruleSnapshot is not null && ruleKept?.Profile is not null);
+        formationEditor.SetAvailable(!busy && connected && ruleSnapshot is not null && ruleKept?.Profile is not null, game?.ReadOnly != true);
         tacticEditor.ApplyEnabled = !busy && connected && tacticRuleSnapshot is not null && ruleKept?.Profile?.Table("tactic") is not null;
-        tacticEditor.SetAvailable(!busy && connected && tacticRuleSnapshot is not null && ruleKept?.Profile?.Table("tactic") is not null);
+        tacticEditor.SetAvailable(!busy && connected && tacticRuleSnapshot is not null && ruleKept?.Profile?.Table("tactic") is not null, game?.ReadOnly != true);
         foreach (PolicyEditorCard card in new[] { policyEditor, policyEffectEditor })
         {
             bool available = !busy && connected && policyRuleSnapshot is not null && ruleKept?.Profile?.Table(card.Table) is not null;
-            card.ApplyEnabled = available; card.SetAvailable(available);
+            card.ApplyEnabled = available; card.SetAvailable(available, game?.ReadOnly != true);
         }
         foreach (GameTable table in ListTables) table.EditingEnabled = dataEditable;
         bool officeAvailable = !busy && connected && officeRuleSnapshot is not null && ruleKept?.Profile?.Table("office") is not null;
-        officeEditor.ApplyEnabled = officeAvailable; officeEditor.SetAvailable(officeAvailable);
+        officeEditor.ApplyEnabled = officeAvailable; officeEditor.SetAvailable(officeAvailable, game?.ReadOnly != true);
         bool rankAvailable=!busy && connected && rankRuleSnapshot is not null && ruleKept?.Profile?.Table("rank") is not null;
-        rankEditor.ApplyEnabled=rankAvailable; rankEditor.SetAvailable(rankAvailable);
+        rankEditor.ApplyEnabled=rankAvailable; rankEditor.SetAvailable(rankAvailable, game?.ReadOnly != true);
         bool doctrineAvailable=!busy && connected && doctrineRuleSnapshot is not null && ruleKept?.Profile?.Table("doctrine") is not null;
-        doctrineEditor.ApplyEnabled=doctrineAvailable; doctrineEditor.SetAvailable(doctrineAvailable);
+        doctrineEditor.ApplyEnabled=doctrineAvailable; doctrineEditor.SetAvailable(doctrineAvailable, game?.ReadOnly != true);
         cityEditor.FillsEnabled = gateEditor.FillsEnabled = dataEditable && FieldWriteBlock([OfficerFields.Loyalty]) is null;
         forceEditor.FillsEnabled = dataEditable;
         forceEditor.SetFillAvailability(dataEditable && FieldWriteBlock([OfficerFields.Loyalty]) is null,

@@ -18,8 +18,8 @@ internal sealed partial class EditorWindow
         };
         return GameCapabilities.Inspect(identity, feature).CanAttempt;
     }
-    private static HashSet<string> ImportTables(GameIdentity identity, RuleReadState state, RuleProfile baseline) =>
-        baseline.Catalogs!.Select(c => c.Table).Where(t => CanImportTable(identity, state, t)).ToHashSet();
+    private HashSet<string> ImportTables(GameIdentity identity, RuleReadState state, RuleProfile baseline) =>
+        baseline.Catalogs!.Select(c => c.Table).Where(t => CanImportTable(DataIdentity(identity), state, t)).ToHashSet();
 
     private void ImportRuntimeSettings(RuntimeRulesWindow window, GameIdentity identity)
     {
@@ -55,7 +55,7 @@ internal sealed partial class EditorWindow
                 var tables = ImportTables(identity, state, baseline);
                 if (tables.Count == 0) throw new InvalidDataException(L.Rules.NotReady);
                 var source=SettingsImportSource.Read(dialog.FileName);
-                var plan = SettingsMigration.PlanRules(source.Parse<RuleProfile>(), baseline, available: tables.Contains);
+                var plan = SettingsMigration.PlanRules(source.Parse<RuleProfile>(), baseline, ImportPolicy(identity), available: tables.Contains);
                 HashSet<RuleKey>? selected = null;
                 if (plan.Conflicts.Length > 0 || plan.Unavailable.Length > 0)
                 {
@@ -77,7 +77,7 @@ internal sealed partial class EditorWindow
         var tables = ImportTables(identity, VisibleRules(), baseline);
         if (tables.Count == 0) throw new InvalidDataException(L.Rules.NotReady);
         ++ruleRevision;
-        ruleKept=WithRuleDataset(identity, () => RuleFileFor(identity).Import(source,baseline,stamp,takeIncoming: selected, available: tables.Contains));
+        ruleKept=WithRuleDataset(identity, () => RuleFileFor(identity).Import(source,baseline,stamp,ImportPolicy(identity),takeIncoming: selected, available: tables.Contains));
         FillLists();RefreshEditor();UpdateControls();AddLog(L.Compatibility.ImportSaved);
     }
 }

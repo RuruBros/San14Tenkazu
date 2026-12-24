@@ -45,7 +45,7 @@ internal sealed class FormationEditorCard : EditorCard
         auto.Checked += (_, _) => { if (!showing) AutoChanged?.Invoke(true); };
         auto.Unchecked += (_, _) => { if (!showing) AutoChanged?.Invoke(false); };
     }
-    internal void SetAvailable(bool available) { restore.IsEnabled = auto.IsEnabled = available; }
+    internal void SetAvailable(bool available, bool allowAuto = true) { restore.IsEnabled = available; auto.IsEnabled = available && allowAuto; }
     internal void Open(View view)
     {
         if (Formation != view.Record.Id) StartOver();

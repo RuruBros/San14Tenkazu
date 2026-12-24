@@ -56,7 +56,8 @@ internal sealed partial class EditorWindow
                     new { change.Field.Offset, change.Field.Label, change.Value }) }).ToArray(), single, restoreGivenBaseValues);
 #endif
 
-            var result = await Task.Run(() => GameMemory.Apply(identity, edits, runtimeRuleFile, found));
+            var authorized = edits.Count > 0 && edits.All(IsAi) ? ForTrialGroup(identity, AdvancedTrial.Ai) : DataIdentity(identity);
+            var result = await Task.Run(() => GameMemory.Apply(authorized, edits, runtimeRuleFile, found));
             foreach (string item in result.Overwritten) AddLog("  " + L.Apply.WroteOverGame(item));
             if (undoable) RememberUndo(result.Written);
             var itemWarnings = await SynchronizeWriteAsync(identity, found, edits);
@@ -215,7 +216,7 @@ internal sealed partial class EditorWindow
         (string summary, List<RecordEdit> undo) = undoHistory[^1];
         // The records as they are now against what the write left (Undo.Compare).
         // An AI write's records are not in the snapshot: they are read from the game.
-        Undo.Check check = Undo.Compare(undo, edit => IsAi(edit) ? GameMemory.ReadAiRecord(game.Value, edit) : snapshot.DataAt(edit.Kind, edit.Address));
+        Undo.Check check = Undo.Compare(undo, edit => IsAi(edit) ? GameMemory.ReadAiRecord(ForTrialGroup(game.Value, AdvancedTrial.Ai), edit) : snapshot.DataAt(edit.Kind, edit.Address));
         foreach (string label in check.Missing) AddLog(L.Undo.Missing(label));
         List<string> linkedMoved = check.LinkedMoved;
         var moved = check.Moved;

@@ -44,6 +44,8 @@ internal sealed partial class EditorWindow
             if (game is not null && !await DisconnectAsync(L.AutomaticSettings.Waiting)) return;
             if (automaticGameFailure is { } failed && await Task.Run(() => automaticGameAccess.Same(failed)))
             {
+                // An unregistered executable has no runtime preference file to watch.
+                if (failed.Edition is null) return;
                 preference = runtimeRuleFile.For(failed).Read();
                 if (preference == automaticFailedPreference) return;
             }
@@ -60,7 +62,7 @@ internal sealed partial class EditorWindow
             switch (observation.Phase)
             {
                 case AutomaticGamePhase.Absent:
-                    automaticGameFailure = null; AutomaticNotice(L.AutomaticSettings.Waiting); break;
+                    automaticGameFailure = null; compatibilityNotice = null; AutomaticNotice(L.AutomaticSettings.Waiting); break;
                 case AutomaticGamePhase.Starting:
                     AutomaticNotice(L.AutomaticSettings.Starting); break;
                 case AutomaticGamePhase.RulesApplied:
@@ -71,6 +73,7 @@ internal sealed partial class EditorWindow
                 case AutomaticGamePhase.Unsupported:
                     if (candidate is {} unsupported)
                         AddLog($"Unsupported game executable: PID={unsupported.ProcessId}, SHA-256={unsupported.ExeHash}");
+                    compatibilityNotice = L.Connection.BuildUnsupported;
                     AutomaticNotice(L.Connection.BuildUnsupported);
                     automaticGameFailure = candidate; automaticFailedPreference = preference;
                     break;
