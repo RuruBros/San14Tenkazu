@@ -83,6 +83,7 @@ internal sealed record GameDataProfile(string ExeSha256, ulong WorldPointerRva, 
     ImmutableDictionary<FieldDef, GameDataGuard> Fields, GameAbilityTable? AbilityTable, GameRuleTableProfile RuleGuards, GameDataLayout Layout,
     ulong MilitaryCapsRva = 0, ulong PlayRecordRva = 0)
 {
+    internal CompatibilityScope? Scope { get; init; }
     internal bool Supports(FieldDef field) => Fields.ContainsKey(field);
     internal bool Supports(params RecordKind[] kinds) => Fields.Keys.Any(field => kinds.Contains(field.Record));
 }

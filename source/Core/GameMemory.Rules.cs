@@ -54,7 +54,7 @@ internal static partial class GameMemory
             if (root == 0) return null;
             var schema = readOnly?.Layout ?? GameBuildProfiles.Current.Layout;
             var layout = TryBuildLayout(handle, identity, schema.Tables(root));
-            return identity.ReadOnly && layout?.State == 0 ? null : layout;
+            return (identity.ReadOnly || readOnly?.Scope is not null) && layout?.State == 0 ? null : layout;
         }
         finally { CloseHandle(handle); }
     }
@@ -96,6 +96,7 @@ internal static partial class GameMemory
         {
             if (identity.DataProfile is not { } profile) return read(new ProcessMemory(handle));
             var session = RequirePlayingSession(identity);
+            if (profile.Scope is { } scope) scope.Require(identity, ReadCurrentLayout(identity), session);
             RequireRuleCode(handle, identity, profile, feature);
             T result = read(new ProcessMemory(handle));
             if (session.Entries[2].Address != RequirePlayingSession(identity).Entries[2].Address)
@@ -123,7 +124,7 @@ internal static partial class GameMemory
         {
             RequireRuleCode(handle, identity, profile, feature);
             return action(new ProfiledRuleMemory(handle), data);
-        });
+        }, rule: feature);
 
     private static void RequireRuleCode(IntPtr handle, GameIdentity identity, GameDataProfile profile, GameFeature? feature)
     {

@@ -76,7 +76,8 @@ internal static partial class GameMemory
                 catch (System.ComponentModel.Win32Exception) { /* No runtime evidence. The session is rechecked below. */ }
             }
             else if (!identity.Verified && readOnly is null) rules = RuntimeRuleSettings.Original;
-            bool originalAbilityTable = readOnly?.AbilityTable is { } table &&
+            var abilityTable = readOnly?.AbilityTable ?? CompatibilityReview.Reference(identity)?.AbilityTable;
+        bool originalAbilityTable = abilityTable is { } table &&
                 ReadOriginalAbilityTable((address, size) => ReadBytes(handle, address, size), identity.ModuleBase, table, runtimeProfile, rules);
             return (rules, originalAbilityTable);
         }

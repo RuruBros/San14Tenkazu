@@ -11,6 +11,9 @@ internal sealed record SettingsMigrationRoute(string Source, string Target, bool
 // candidate alone never establishes that two builds give a saved option the same meaning.
 internal sealed class SettingsMigrationPolicy(IEnumerable<BuildSemanticContract> definitions, IEnumerable<SettingsMigrationRoute> routes)
 {
+    private ImmutableHashSet<string>? allowedTables;
+    internal bool SupportsTable(string table) => allowedTables is null || allowedTables.Contains(table);
+
     private readonly ImmutableDictionary<string, BuildSemanticContract> contracts = definitions.ToImmutableDictionary(d => d.Build, StringComparer.OrdinalIgnoreCase);
     private readonly ImmutableArray<SettingsMigrationRoute> reviewed = routes.ToImmutableArray();
     internal static SettingsMigrationPolicy Product { get; } = new(
@@ -18,9 +21,30 @@ internal sealed class SettingsMigrationPolicy(IEnumerable<BuildSemanticContract>
          new(GameNativeFactsNovember2026.ExeSha256, "runtime-settings-v1", RuleProfile.CurrentSchema)],
         [new(GameBuildFacts.ExeSha256, GameNativeFactsNovember2026.ExeSha256, true, true),
          new(GameNativeFactsNovember2026.ExeSha256, GameBuildFacts.ExeSha256, true, true)]);
+    // A reviewed edition may donate rule overrides to a scoped baseline. This is
+    // one-way, never grants runtime settings, and cannot register the new build.
+    internal static SettingsMigrationPolicy ForRules(CompatibilityReview review)
+    {
+        if (review.Scope.InspectionOnly || review.Profile.RuleGuards.IsDefaultOrEmpty ||
+            review.Dataset is null || CompatibilityReview.Reference(review.Scope.Reader) is not { } reference)
+            throw new InvalidDataException(L.Compatibility.MigrationUnsupported);
+        var target = review.Profile.ExeSha256;
+        var sources = Product.contracts.Values.Where(c => c.RuleSettings == RuleProfile.CurrentSchema &&
+            (c.Build == reference.ExeSha256 || Product.reviewed.Any(r =>
+                r.Source == c.Build && r.Target == reference.ExeSha256 && r.Rules))).ToArray();
+        return new([.. sources, new(target, "", RuleProfile.CurrentSchema)],
+            sources.Select(c => new SettingsMigrationRoute(c.Build, target, false, true)))
+        {
+            allowedTables = CompatibilityReview.Rules.Where(r => review.Profile.RuleGuards.Supports(r.Feature))
+                .SelectMany(r => r.Feature == GameFeature.Policies ? new[] { r.Table, "policyeffect" } : [r.Table])
+                .ToImmutableHashSet(StringComparer.Ordinal)
+        };
+    }
+
     internal void Require(string source, string target, bool runtime)
     {
         if (!contracts.TryGetValue(source, out var from) || !contracts.TryGetValue(target, out var to)
+            || runtime && (from.RuntimeSettings.Length == 0 || to.RuntimeSettings.Length == 0)
             || (runtime ? from.RuntimeSettings != to.RuntimeSettings : from.RuleSettings != to.RuleSettings)
             || !source.Equals(target, StringComparison.OrdinalIgnoreCase) && !reviewed.Any(r => r.Source.Equals(source, StringComparison.OrdinalIgnoreCase)
                 && r.Target.Equals(target, StringComparison.OrdinalIgnoreCase) && (runtime ? r.Runtime : r.Rules)))
@@ -113,7 +137,8 @@ internal static class SettingsMigration
         source = source.Upgrade(); source.Validate(); targetBaseline.Validate();
         (policy ?? SettingsMigrationPolicy.Product).Require(source.Build, targetBaseline.Build, false);
         var compatibility = new RuleImportCompatibility(source, targetBaseline);
-        var candidates = source.Overrides.Where(o => (available is null || available(o.Key.Table)) && compatibility.Eligible(o))
+        var candidates = source.Overrides.Where(o => (policy is null || policy.SupportsTable(o.Key.Table)) &&
+                (available is null || available(o.Key.Table)) && compatibility.Eligible(o))
             .ToDictionary(o => o.Key, o => o.Value);
         compatibility.KeepCompatible(candidates, targetBaseline.Desired);
         var changes = new List<RuleChange>();

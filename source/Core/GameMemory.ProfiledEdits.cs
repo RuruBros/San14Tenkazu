@@ -139,9 +139,17 @@ internal static partial class GameMemory
     }
 
     private static T WithProfiledEditSession<T>(GameIdentity identity, GameLayout layout, Func<IntPtr, GameSnapshot, T> action,
-        (ulong Start, ulong End)[]? executingRanges = null)
+        (ulong Start, ulong End)[]? executingRanges = null, GameFeature? rule = null)
     {
-        GameCapabilities.Require(identity, GameFeature.DataWrite);
+        var scope = identity.DataProfile?.Scope;
+        if (scope is not null)
+        {
+            if (scope.InspectionOnly) throw new InvalidDataException(L.Compatibility.Unavailable);
+            scope.Require(identity, layout, RequirePlayingSession(identity));
+            if (FindGame() != scope.Reader) throw new InvalidOperationException(L.Errors.ProcessChanged);
+        }
+        // Rule-only approvals do not confer general field write permission.
+        GameCapabilities.Require(identity, scope is not null && rule.HasValue ? rule.Value : GameFeature.DataWrite);
         lock (RuntimeRuleLock)
         {
             if (!layout.SameStorage(ReadCurrentLayout(identity))) throw new InvalidOperationException(L.Errors.StateMoved);

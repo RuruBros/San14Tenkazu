@@ -75,8 +75,13 @@ internal sealed class GameRuleTableProfile
         tables = entries.ToImmutableDictionary(e => e.Key, e => e.Value.AddRange(Codec));
     }
 
-    internal static readonly GameRuleTableProfile Empty = new([]);
-    internal static readonly GameRuleTableProfile NovemberGuards = new(new()
+    private GameRuleTableProfile(ImmutableDictionary<GameFeature, ImmutableArray<GameDataGuard>> selected) => tables = selected;
+
+    internal GameRuleTableProfile Select(Func<GameFeature, bool> include) =>
+        new(tables.Where(pair => include(pair.Key)).ToImmutableDictionary());
+
+    internal static readonly GameRuleTableProfile Empty = new(new Dictionary<GameFeature, ImmutableArray<GameDataGuard>>());
+    internal static readonly GameRuleTableProfile NovemberGuards = new(new Dictionary<GameFeature, ImmutableArray<GameDataGuard>>()
     {
         [GameFeature.RuleTables] = Formation, [GameFeature.Tactics] = Tactic,
         [GameFeature.Policies] = Policy, [GameFeature.Offices] = Office,

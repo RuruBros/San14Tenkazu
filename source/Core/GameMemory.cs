@@ -18,6 +18,15 @@ internal readonly record struct GameIdentity(int ProcessId, DateTime StartTimeUt
         (CompatibleReader?.ExeSha256 == ExeHash && !Verified ? CompatibleReader : null);
     internal GameSessionLayout? SessionLayout => Edition?.Session ?? DataProfile?.Session;
     internal bool ReadOnly => !Verified && DataProfile is { Fields.IsEmpty: true };
+    // The editor keeps its original, read-only connection. Only the data and rule paths
+    // receive this session-scoped identity. No edition or executable module is inherited.
+    internal GameIdentity ForData(CompatibilityReview review)
+    {
+        if (!ReadOnly || DataProfile?.Scope is not null || review.Scope.Reader != this)
+            throw new InvalidDataException(L.Compatibility.Unavailable);
+        return this with { CompatibleReader = review.Profile };
+    }
+
     internal GameIdentity BindReadLayout(Func<GameSessionLayout, bool> matches) =>
         this with { CompatibleReader = GameDataLayout.MatchReadOnly(this, matches) };
 }
@@ -884,7 +893,8 @@ internal static partial class GameMemory
             using var buffers = new SnapshotReadBuffers();
             var reader = new SnapshotReader(handle, identity, layout, buffers);
             var data = reader.Read(before, session);
-            if (identity.ReadOnly) GameChecks.RequireReadableWorld(data);
+            if (identity.ReadOnly || readOnly?.Scope is not null) GameChecks.RequireReadableWorld(data);
+            readOnly?.Scope?.Require(identity, layout, data.Session);
             return data;
         }
         finally { CloseHandle(handle); }
@@ -1031,7 +1041,7 @@ internal static partial class GameMemory
             ProfiledEdits.RequireFields(profile, edits);
             if (expectedLayout is null) throw new InvalidOperationException(L.Errors.StateMoved);
             return WithProfiledEditSession(identity, expectedLayout, (handle, data) =>
-                ApplyProfiledEdits(handle, identity, profile, expectedLayout, data, edits, preferences: preferences));
+                ApplyProfiledEdits(handle, identity, profile, expectedLayout, data, edits, preferences: profile.Scope is null ? preferences : null));
         }
         lock (RuntimeRuleLock) return ApplyWithRecoveryEdits(identity, edits, preferences);
     }

@@ -46,8 +46,8 @@ internal static class GameCapabilities
             evidence.Add(new("profile", registered, detail));
         }
         if (feature == GameFeature.DataWrite && !known)
-            evidence.Add(new("profile", identity.DataProfile is { Fields.IsEmpty: false },
-                "registered fields only; exact code and live storage checks required"));
+            evidence.Add(new("profile", identity.DataProfile is { Fields.IsEmpty: false } profile && profile.Scope?.InspectionOnly != true,
+                "approved fields only; exact code and live storage checks required"));
         var c = identity.Classes;
         (string, ulong)[] required = feature switch
         {

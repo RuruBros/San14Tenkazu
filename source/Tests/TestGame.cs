@@ -242,10 +242,11 @@ internal sealed class TestGame
     }
 
     internal GameSnapshot Build(RuntimeRuleSettings? rules = null, int playerForce = -1,
-        bool originalAbilityTableVerified = false, GamePace pace = GamePace.Unknown, int hour = -1) => new()
+        bool originalAbilityTableVerified = false, GamePace pace = GamePace.Unknown, int hour = -1,
+        GameSessionObservation? session = null, bool unknownRuntime = false) => new()
     {
-        Session = new(GameSessionPhase.Playing, 0, 0, []),
-        RuntimeRules = rules ?? RuntimeRuleSettings.Original,
+        Session = session ?? new(GameSessionPhase.Playing, 0, 0, []),
+        RuntimeRules = unknownRuntime ? null : rules ?? RuntimeRuleSettings.Original,
         OriginalAbilityTableVerified = originalAbilityTableVerified,
         Pace = pace,
         Hour = hour,
@@ -271,6 +272,23 @@ internal sealed class TestGame
         Play = play,
         Date = date
     };
+
+    internal static GameSnapshot CompatibilitySample(ulong play = 3, bool curve = true, GamePace pace = GamePace.Paused, bool units = false)
+    {
+        var game = new TestGame().Force(1, 1, 1).MilitaryPoints(1, 1, 1, 1, 100)
+            .Officer(1, "장수", 1, 1, 1).With(1, OfficerFields.Birth, 170).With(1, OfficerFields.Debut, 190)
+            .With(1, OfficerFields.Death, 230).With(1, OfficerFields.Ideology, 1).Gate(52, 1).Facility(99, 3, 1024, 1, 1200);
+        for (int i = 1; i <= GameMemory.CityCount; i++) game.City(i, 1).Castle(i, 1000);
+        foreach (var f in OfficerFields.Abilities)
+            game.With(1, f, 50).With(1, OfficerFields.ExperienceOf(f),
+                AbilityProgress.Threshold(50, f == OfficerFields.Abilities[4], false));
+        if (units) game.Leading(1);
+        var data = game.Build(hour: 1, pace: pace, originalAbilityTableVerified: curve, unknownRuntime: true,
+            session: new(GameSessionPhase.Playing, 1, 0, [new(1, 1, "root", 0), new(2, 2, "motor", 0), new(play, 3, "game", 0)]));
+        foreach (var unit in data.Units) UnitFields.Troops.Encode(500).CopyTo(unit.Data, UnitFields.Troops.Offset);
+        foreach (var city in data.Cities) CityFields.Scale.Encode(2).CopyTo(city.Data, CityFields.Scale.Offset);
+        return data;
+    }
 
     private ulong Address() => nextAddress += 0x1000;
 
