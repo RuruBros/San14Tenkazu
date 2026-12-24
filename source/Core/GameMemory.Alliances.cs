@@ -28,7 +28,7 @@ internal static partial class GameMemory
         })
             if (!CommandCodeMatches(handle, identity, rva, start))
                 throw new InvalidOperationException(L.Force.AllianceNotRun(L.Calls.WhyCode));
-        var native = GameBuildProfiles.RequireNative(identity);
+        var native = GameCommandProfile.DispatchBuild(identity);
         ulong update = identity.ModuleBase + native.UpdateRva, slot = identity.ModuleBase + native.UpdateSlotRva;
         bool validUpdate = identity.Verified ? CodeIs(handle, update, AppUpdateStart)
             : ProfiledFrameCodeMatches(handle, identity, native);

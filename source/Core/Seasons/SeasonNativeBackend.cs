@@ -40,6 +40,7 @@ internal sealed partial class SeasonNativeSession(SeasonRenderIdentity identity,
     private Exception? startupFailure;
     private ulong sequence;
     private SeasonParameters? pendingParameters;
+    private GameIdentity? limited;
     private ulong pendingEpoch;
     private SeasonRestoreReceipt? restored;
     public SeasonRenderIdentity Identity=>identity;
@@ -49,6 +50,7 @@ internal sealed partial class SeasonNativeSession(SeasonRenderIdentity identity,
     private void Record(string message){try{log?.Invoke(message);}catch(Exception e){Trace.TraceError("Season native journal: {0}",e);}}
     internal async Task Connect(GameIdentity game,string buildDirectory,Func<byte[]>? sources,CancellationToken token,Func<byte[]>? sceneData=null,Func<byte[],byte[]>? sceneFromSources=null)
     {
+        if(game.Permit is not null) limited=game;
         using var timing=new SeasonTiming(Record,"renderer-connect");
         try
         {
@@ -107,6 +109,12 @@ internal sealed partial class SeasonNativeSession(SeasonRenderIdentity identity,
         {
             if(restored is not null)throw new InvalidOperationException("Native season session stopped");
             if(startupFailure is not null)throw new IOException("Native season connection failed: "+startupFailure.Message,startupFailure);
+            if(limited is { } owner)
+            {
+                GameBuildProfiles.RequireVisual(owner);
+                if(parameters.Seasonal!=owner.HasPermit(AdvancedTrial.Season))
+                    throw new InvalidOperationException(L.Compatibility.Unavailable);
+            }
             if(pendingParameters!=parameters)
             {
                 var reply=await Send(SeasonBridgeProtocol.Command.Apply,parameters,token).ConfigureAwait(false);
@@ -159,6 +167,7 @@ internal sealed partial class SeasonNativeSession(SeasonRenderIdentity identity,
         try
         {
             if(restored is not null||startupFailure is not null)throw new IOException("Native material connection is unavailable: "+startupFailure?.Message,startupFailure);
+            if(limited is not null)throw new InvalidOperationException(L.Compatibility.Unavailable);
             if(pendingParameters!=parameters)
             {
                 var pending=await Send(SeasonBridgeProtocol.Command.ApplyTreeColor,parameters,token).ConfigureAwait(false);

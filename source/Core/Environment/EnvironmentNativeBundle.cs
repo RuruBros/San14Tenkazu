@@ -44,9 +44,7 @@ internal static class EnvironmentNativeBundle
     {
         foreach(var pair in Read(profile??GameBuildProfiles.Current))if(Hash(File.ReadAllBytes(Path.Combine(path,pair.Key)))!=Hash(pair.Value))throw new InvalidDataException("Environment bundle directory differs: "+pair.Key);
     }
-#if LOCAL_DEVELOPER
     internal static void VerifyEmbedded(GameBuildProfile profile) => _ = Read(profile);
-#endif
     internal static void VerifySources(string path)
     {
         foreach (var edition in GameBuildProfiles.Editions)
@@ -66,7 +64,7 @@ internal static class EnvironmentNativeBundle
     }
     internal static string Resolve(GameIdentity identity,string root,Action<string> log)
     {
-        var profile=GameBuildProfiles.RequireNative(identity);
+        var profile=GameBuildProfiles.RequireVisual(identity,true);
         using var game=Process.GetProcessById(identity.ProcessId);
         var resident=game.Modules.Cast<ProcessModule>().Where(m=>Path.GetFileName(m.FileName).Equals("EnvironmentBridge.dll",StringComparison.OrdinalIgnoreCase)).ToArray();
         if(resident.Length>1)throw new InvalidDataException(L.Seasons.RestartRequired);

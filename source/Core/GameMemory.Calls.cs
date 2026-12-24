@@ -84,18 +84,28 @@ internal static partial class GameMemory
         if (!GameCommandProfile.Supports(identity, command))
             throw new InvalidOperationException(L.Calls.WhyUnverified);
         if (identity.DataProfile is null) return OpenGameWrite(access, identity);
-        RequirePlayingSession(identity);
+        var session = RequirePlayingSession(identity);
+        if (identity.Permit is { } permit)
+        {
+            if (permit.BoundCommand(identity) != command) throw new InvalidOperationException(L.Calls.WhyUnverified);
+            var current = ReadCurrentLayout(identity);
+            permit.RequireCurrent(identity, current, session);
+            if (FindGame() != identity.DataProfile.Scope!.Reader || ReadPace(identity, current) != GamePace.Paused)
+                throw new InvalidOperationException(L.Errors.StateMoved);
+            permit.RequireCurrent(identity, ReadCurrentLayout(identity), RequirePlayingSession(identity));
+            permit.RequireCode();
+        }
         return OpenProcess(access | 0x0002, false, identity.ProcessId);
     }
 
     private static ulong CommandAt(GameIdentity identity, ulong legacyRva) =>
-        identity.ModuleBase + (GameCommandProfile.Find(identity)?.Target(legacyRva).Rva ?? legacyRva);
+        identity.ModuleBase + (GameCommandProfile.ForDispatch(identity)?.Target(legacyRva).Rva ?? legacyRva);
 
     private static byte[] CommandStart(GameIdentity identity, ulong legacyRva, byte[] legacy) =>
-        GameCommandProfile.Find(identity)?.Target(legacyRva).Prefix ?? legacy;
+        GameCommandProfile.ForDispatch(identity)?.Target(legacyRva).Prefix ?? legacy;
 
     private static ulong CommandGlobal(GameIdentity identity, ulong legacyRva) =>
-        identity.ModuleBase + (GameCommandProfile.Find(identity)?.Global(legacyRva) ?? legacyRva);
+        identity.ModuleBase + (GameCommandProfile.ForDispatch(identity)?.Global(legacyRva) ?? legacyRva);
 
     private static ulong CommandWorldSlot(GameIdentity identity) =>
         identity.ModuleBase + (identity.DataProfile?.WorldPointerRva ?? BasePointerRva);
@@ -109,12 +119,12 @@ internal static partial class GameMemory
     }
 
     private static bool CommandCodeMatches(IntPtr handle, GameIdentity identity, ulong legacyRva, byte[] legacy) =>
-        GameCommandProfile.Find(identity) is { } profile
+        GameCommandProfile.ForDispatch(identity) is { } profile
             ? CommandCodeMatches(handle, identity, profile, CommandAt(identity, legacyRva))
             : CodeIs(handle, identity.ModuleBase + legacyRva, legacy);
 
     private static FrameFollowup[]? CommandValidators(GameIdentity identity, params ulong[] rvas) =>
-        GameCommandProfile.Find(identity) is null ? null :
+        GameCommandProfile.ForDispatch(identity) is null ? null :
             rvas.Select(rva => new FrameFollowup(new(CommandAt(identity, rva), 0, 0), [])).ToArray();
 
     private static bool ProfiledFrameCodeMatches(IntPtr handle, GameIdentity identity, GameBuildProfile native)
@@ -140,16 +150,22 @@ internal static partial class GameMemory
     private static (string? Why, int Result) RunOnFrameLocked(IntPtr handle, GameIdentity identity, Func<ulong, FrameCall> call,
         int codePages, CameraCallBuild? camera, Action? beforeChange = null)
     {
-        var commands = GameCommandProfile.Find(identity);
+        var commands = GameCommandProfile.ForDispatch(identity);
         if (camera is null && commands is null && (!identity.Verified || !GameCapabilities.Inspect(identity,GameFeature.GameCalls).CanAttempt))
             return (L.Calls.WhyUnverified, 0);
-        var native = camera is not null || commands is not null ? GameBuildProfiles.RequireNative(identity) : null;
+        bool scopedCamera = camera == NovemberCamera && identity.HasPermit(AdvancedTrial.Camera);
+        var native = scopedCamera ? GameBuildProfiles.NovemberNative :
+            camera is not null || commands is not null ? GameCommandProfile.DispatchBuild(identity) : null;
         var session = native is null ? null : RequirePlayingSession(identity);
         ulong slot = identity.ModuleBase + (native?.UpdateSlotRva ?? AppUpdateSlotRva);
         ulong originalUpdate = identity.ModuleBase + (native?.UpdateRva ?? AppUpdateRva);
         if (native is not null && !ProfiledFrameCodeMatches(handle, identity, native))
             return (L.Calls.WhyCode, 0);
-        ulong update=EnvironmentRules.EnvironmentNativeBundle.FrameEntry(identity,ReadPointers(handle,slot,1)[0]);
+        ulong entry = ReadPointers(handle, slot, 1)[0];
+        bool scoped = scopedCamera || identity.Permit?.BoundCommand(identity) is not null;
+        if (scoped && entry != originalUpdate) return (L.Calls.WhyCode, 0);
+        if (scoped) identity.Permit!.RequireCode(handle);
+        ulong update = scoped ? entry : EnvironmentRules.EnvironmentNativeBundle.FrameEntry(identity,entry);
         if(update==0||native is null&&!CodeIs(handle,originalUpdate,AppUpdateStart))return(L.Calls.WhyCode,0);
         if(update!=originalUpdate&&!CodeIs(handle,update,EnvironmentRules.EnvironmentNativeBundle.Export(identity,"EnvironmentFrame").Code))return(L.Calls.WhyCode,0);
 
@@ -196,6 +212,11 @@ internal static partial class GameMemory
 
         if (native is not null)
         {
+            if (scoped)
+            {
+                identity.Permit!.RequireCurrent(identity, ReadCurrentLayout(identity), RequirePlayingSession(identity));
+                identity.Permit.RequireCode(handle);
+            }
             if (camera?.Check(handle, identity) is { } changed) return (changed, 0);
             if (ReadPointers(handle, slot, 1)[0] != update || !IsSameGame(identity) ||
                 RequirePlayingSession(identity).Entries[2].Address != session!.Entries[2].Address)
@@ -206,6 +227,7 @@ internal static partial class GameMemory
         if (beforeChange is not null)
         {
             beforeChange();
+            if (scoped) identity.Permit!.RequireCode(handle);
             if (ReadPointers(handle, slot, 1)[0] != update || !IsSameGame(identity) ||
                 native is not null && RequirePlayingSession(identity).Entries[2].Address != session!.Entries[2].Address)
                 return (L.Calls.WhyCode, 0);
@@ -325,7 +347,7 @@ internal static partial class GameMemory
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         bool city = baseId is >= 1 and <= TribeLast;
         if (!city && baseId is < GateFirst or > GateLast) throw new ArgumentOutOfRangeException(nameof(baseId));
-        if (GameCommandProfile.Find(identity) is not null && !layout.SameStorage(ReadCurrentLayout(identity)))
+        if (GameCommandProfile.ForDispatch(identity) is not null && !layout.SameStorage(ReadCurrentLayout(identity)))
             throw new InvalidOperationException(L.Errors.StateMoved);
         IntPtr handle = OpenCommandWrite(identity, GameCommand.GiveBase);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
@@ -401,14 +423,24 @@ internal static partial class GameMemory
         "9AA02BEFC4A0E23BFD02C1A3976F43253E4E31F5B081F7FAB0AD8CEAEFBEB1F1");
 
     // Has the game's camera fly to a hex. Null when it flies; otherwise why not.
-    internal static string? ShowTileInGame(GameIdentity identity, int tile)
+    internal static string? ShowTileInGame(GameIdentity identity, int tile) => MoveCamera(identity, tile, null);
+
+    private static string? MoveCamera(GameIdentity identity, int tile, Action? checkBeforeDispatch)
     {
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         ArgumentOutOfRangeException.ThrowIfNegative(tile);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(tile, TileCount);
         uint access = ProcessQueryInformation | ProcessVmRead | ProcessVmWrite | ProcessVmOperation;
         if (!GameCommandProfile.Supports(identity, GameCommand.Camera)) return L.Calls.WhyUnverified;
-        var camera = identity.Modules?.Adapter == BuildAdapter.November2026 ? NovemberCamera : null;
+        if (identity.HasPermit(AdvancedTrial.Camera))
+        {
+            var current = ReadCurrentLayout(identity);
+            identity.Permit!.RequireCurrent(identity, current, RequirePlayingSession(identity));
+            if (FindGame() != identity.DataProfile!.Scope!.Reader || ReadPace(identity, current) != GamePace.Paused)
+                throw new InvalidOperationException(L.Errors.StateMoved);
+        }
+        var camera = identity.Modules?.Adapter == BuildAdapter.November2026 || identity.HasPermit(AdvancedTrial.Camera)
+            ? NovemberCamera : null;
         // A registered environment bridge may own the frame slot and its restoration worker needs CREATE_THREAD.
         IntPtr handle = camera is null ? OpenGameWrite(access, identity) : OpenProcess(access | 0x0002, false, identity.ProcessId);
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
@@ -419,8 +451,14 @@ internal static partial class GameMemory
                 if (camera.Check(handle, identity) is { } refused) return refused;
                 ulong function = identity.ModuleBase + camera.Function;
                 ulong keepDistance = (ulong)BitConverter.DoubleToInt64Bits(-1.0);
-                return RunOnFrame(handle, identity, _ => new(function, [], (ulong)tile, 0, [], NeedsPlayer: false,
-                    More: [CameraFlight, keepDistance, keepDistance, 1]), camera: camera).Why;
+                FrameDispatchGate.Wait();
+                try
+                {
+                    checkBeforeDispatch?.Invoke();
+                    return RunOnFrameLocked(handle, identity, _ => new(function, [], (ulong)tile, 0, [], NeedsPlayer: false,
+                        More: [CameraFlight, keepDistance, keepDistance, 1]), 1, camera).Why;
+                }
+                finally { FrameDispatchGate.Release(); }
             }
             if (!identity.Verified || !GameCapabilities.Inspect(identity,GameFeature.GameCalls).CanAttempt) return L.Calls.WhyUnverified;
             ulong keeper = identity.ModuleBase + CameraKeeperRva;
@@ -459,11 +497,13 @@ internal static partial class GameMemory
         if (!edits.Any(edit => edit.Kind == RecordKind.Item)) return;
         if (!GameCommandProfile.Supports(identity, GameCommand.OwnedItems))
             throw new InvalidOperationException(L.Calls.WhyUnverified);
-        var native = GameBuildProfiles.RequireNative(identity);
+        var native = GameCommandProfile.DispatchBuild(identity);
+        ulong entry = ReadPointers(handle, identity.ModuleBase + native.UpdateSlotRva, 1)[0];
         if (!ProfiledFrameCodeMatches(handle, identity, native) ||
             !CommandCodeMatches(handle, identity, OwnedItemAddRva, OwnedItemAddStart) ||
             !CommandCodeMatches(handle, identity, OwnedItemRemoveRva, OwnedItemRemoveStart) ||
-            EnvironmentRules.EnvironmentNativeBundle.FrameEntry(identity, ReadPointers(handle, identity.ModuleBase + native.UpdateSlotRva, 1)[0]) == 0)
+            (identity.Permit is not null ? entry != identity.ModuleBase + native.UpdateRva
+                : EnvironmentRules.EnvironmentNativeBundle.FrameEntry(identity, entry) == 0))
             throw new InvalidOperationException(L.Calls.WhyCode);
         ulong world = ReadPointers(handle, CommandWorldSlot(identity), 1)[0];
         if (world == 0 || ReadOwnedItems(handle, identity, world) is null)
@@ -473,9 +513,13 @@ internal static partial class GameMemory
     // After a write of 명품 records: has the game add each held one missing from its list and remove each listed one
     // no longer held, one call a frame. Returns a line for each it could not; the write itself stays, and the game
     // puts the list right when a save is loaded.
-    internal static IReadOnlyList<string> SyncOwnedItems(GameIdentity identity, IReadOnlyList<RecordEdit> edits)
+    internal static IReadOnlyList<string> SyncOwnedItems(GameIdentity identity, IReadOnlyList<RecordEdit> edits) =>
+        SyncOwnedItems(identity, edits, requireAddition: false);
+
+    private static IReadOnlyList<string> SyncOwnedItems(GameIdentity identity, IReadOnlyList<RecordEdit> edits, bool requireAddition)
     {
         List<RecordEdit> items = [.. edits.Where(e => e.Kind == RecordKind.Item && e.Changes.Count > 0).DistinctBy(e => e.Address)];
+        if (requireAddition && items.Count != 1) throw new InvalidOperationException(L.Errors.StateMoved);
         if (items.Count == 0) return [];
         if (!IsSameGame(identity)) throw new InvalidOperationException(L.Errors.ProcessChangedReconnect);
         IntPtr handle = OpenCommandWrite(identity, GameCommand.OwnedItems);
@@ -489,7 +533,13 @@ internal static partial class GameMemory
             foreach (RecordEdit item in items)
             {
                 byte[] state = new byte[1];
-                if (!TryRead(handle, item.Address + (ulong)ItemFields.State.Offset, state)) continue;
+                if (!TryRead(handle, item.Address + (ulong)ItemFields.State.Offset, state))
+                {
+                    if (requireAddition) throw new InvalidOperationException(L.Errors.StateMoved);
+                    continue;
+                }
+                if (requireAddition && (listed is null || OwnedListFix(state[0], listed.Contains(item.Address)) != true))
+                    throw new InvalidOperationException(L.Errors.StateMoved);
                 // Without the list, the one this write took across 발견 is the one it does not agree with.
                 bool on = listed?.Contains(item.Address) ?? ItemFields.State.Read(item.Expected) == ItemFields.Found;
                 if (OwnedListFix(state[0], on) is not bool add) continue;

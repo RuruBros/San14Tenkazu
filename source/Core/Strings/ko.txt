@@ -3378,6 +3378,7 @@ ProfiledAiRoundTrip = AI 편집 전체 왕복 검증
 ProfiledAiConfirm = 정지된 별도 세이브에서 AI 가이드 값을 한 항목씩 최소 변경한 뒤 즉시 원복합니다. 같은 규칙의 복사본을 함께 바꾸고 변경·원복 후 전체 바이트를 비교합니다. 세션·대상이 바뀌거나 원복을 확인할 수 없으면 중단합니다. 게임 저장과 AI 설정 파일 변경 없이 시작할까요?
 ProfiledAiResult = AI 편집 왕복 검증 · 복원 확인 {passed}개
 SelectorRestartReason = 원복한 AI 선택기와 현재 메모리가 일치하는지 확인할 수 없습니다. 게임을 정상 종료한 뒤 다시 실행해 주세요.
+VisualUnconfirmed = 화면 효과와 복구를 확인할 수 없어 사용을 보류했습니다.
 ProfiledRenderCheck = 계절·날씨 ON/OFF 검증
 ProfiledRenderConfirm = 정지된 게임에서 계절과 비·눈 그래픽만 임시로 켭니다. 게임 화면을 같은 카메라 위치에서 확인한 뒤 중단·복구로 끄면 원본을 비교할 수 있습니다. 날짜·세션이 바뀌거나 120초가 지나면 자동으로 복구합니다. 설정 파일과 게임 저장은 건드리지 않습니다. 시작할까요?
 ProfiledRenderOn = 계절·날씨가 적용됐습니다. 같은 카메라에서 확인한 뒤 중단·복구를 누르세요.

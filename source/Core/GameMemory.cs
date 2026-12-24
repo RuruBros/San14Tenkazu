@@ -1205,10 +1205,10 @@ internal static partial class GameMemory
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {
-            bool profiled = GameCommandProfile.Find(identity) is not null;
+            bool profiled = GameCommandProfile.ForDispatch(identity) is not null;
             if (profiled && (!layout.SameStorage(ReadCurrentLayout(identity)) ||
                 !CommandCodeMatches(handle, identity, DemoSwitchRva, DemoSwitchStart) ||
-                !ProfiledFrameCodeMatches(handle, identity, GameBuildProfiles.RequireNative(identity))))
+                !ProfiledFrameCodeMatches(handle, identity, GameCommandProfile.DispatchBuild(identity))))
                 throw new InvalidOperationException(L.Calls.WhyCode);
             if (ReadPointers(handle, layout.Tables.State, 1)[0] != layout.State || !HasVtable(handle, layout.State, identity.Classes.World))
                 throw new InvalidOperationException(L.Errors.StateMoved);

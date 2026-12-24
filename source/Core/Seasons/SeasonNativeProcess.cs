@@ -50,7 +50,7 @@ internal sealed class SeasonNativeProcess:IDisposable
     internal SeasonNativeProcess(GameIdentity identity,string buildDirectory,Action<string> journal,bool environment=false)
     {
         if(!GameMemory.IsSameGame(identity))throw new InvalidDataException("Verified native season process required");
-        profile=GameBuildProfiles.RequireNative(identity);
+        profile=GameBuildProfiles.RequireVisual(identity,environment);
         GameCapabilities.Require(identity,environment?GameFeature.Environment:GameFeature.Seasons);
         this.environment=environment;targets=(environment?profile.EnvironmentTargets:profile.SeasonTargets).ToArray();
         game=identity;log=journal;dll=Path.GetFullPath(Path.Combine(buildDirectory,environment?"EnvironmentBridge.dll":"SeasonBridge.dll"));
@@ -164,7 +164,7 @@ internal sealed class SeasonNativeProcess:IDisposable
         timing.Step("library-ready");
         token.ThrowIfCancellationRequested();
         var loaded=Modules().Single(m=>m.Path.Equals(dll,StringComparison.OrdinalIgnoreCase));
-        if(Hash(File.ReadAllBytes(dll))!=dllHash||!GameMemory.IsSameGame(game)||input.Module!=game.ModuleBase)
+        if(GameBuildProfiles.RequireVisual(game,true)!=profile||Hash(File.ReadAllBytes(dll))!=dllHash||!GameMemory.IsSameGame(game)||input.Module!=game.ModuleBase)
             throw new InvalidDataException("Environment DLL/process identity changed before session start");
         bootstrap=Allocate(EnvironmentProtocol.Bytes(input));worker=Launch(loaded.Base+ExportRva(dll,"EnvironmentSession"),bootstrap);
         timing.Step("worker-launched");timing.Complete();

@@ -8,6 +8,7 @@ internal static partial class L
     {
         private static string T([CallerMemberName] string key = "") => Get(nameof(DeveloperUi)+"."+key);
         internal static string SelectorRestartReason => T();
+        internal static string VisualUnconfirmed => T();
         internal static string Flood => T();
         internal static string RuleLoad => T();
         internal static string RuleLoadResult(object count, object differences, object unidentified, object unavailable, object path) => Format(T(),

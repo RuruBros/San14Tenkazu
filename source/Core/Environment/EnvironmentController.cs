@@ -36,7 +36,7 @@ internal sealed class EnvironmentNativeBackend(GameIdentity identity,byte[] clim
         var process=new SeasonNativeProcess(identity,directory,log,environment:true);
         timing.Step("native-code-validation");
         var pipe=new NamedPipeClientStream(".",name,PipeDirection.InOut,PipeOptions.Asynchronous);
-        var session=new NativeSession(process,pipe,generation,climate,log);
+        var session=new NativeSession(process,pipe,generation,climate,log,identity);
         try
         {
             var input=new EnvironmentProtocol.Bootstrap{Magic=EnvironmentProtocol.Magic,Version=EnvironmentProtocol.Version,
@@ -63,7 +63,7 @@ internal sealed class EnvironmentNativeBackend(GameIdentity identity,byte[] clim
             throw;
         }
     }
-    private sealed class NativeSession(SeasonNativeProcess process,NamedPipeClientStream pipe,ulong generation,byte[] climate,Action<string> log):IEnvironmentSession,IEnvironmentNotificationSession
+    private sealed class NativeSession(SeasonNativeProcess process,NamedPipeClientStream pipe,ulong generation,byte[] climate,Action<string> log,GameIdentity owner):IEnvironmentSession,IEnvironmentNotificationSession
 #if LOCAL_DEVELOPER
         ,IEnvironmentDeveloperSession
 #endif
@@ -83,6 +83,15 @@ internal sealed class EnvironmentNativeBackend(GameIdentity identity,byte[] clim
         private async ValueTask<EnvironmentProtocol.Reply> Send(uint command,EnvironmentSettings? settings,CancellationToken token,string? notice=null,uint kind=0,uint reserved=0)
         {
             if(closed)throw new IOException("Environment session is closed");
+            if(owner.Permit is not null && command != 3)
+            {
+                var flag = owner.HasPermit(AdvancedTrial.Rain) ? EnvironmentEffects.RainVisual :
+                    owner.HasPermit(AdvancedTrial.Snow) ? EnvironmentEffects.SnowVisual : EnvironmentEffects.None;
+                if(flag == EnvironmentEffects.None || command is not (1 or 2) ||
+                    command == 1 && (settings is not { Seasonal: false } || settings.Effects != flag))
+                    throw new InvalidOperationException(L.Compatibility.Unavailable);
+                GameBuildProfiles.RequireVisual(owner,true);
+            }
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(2500);
             var message=new EnvironmentProtocol.Message{Magic=EnvironmentProtocol.Magic,Version=EnvironmentProtocol.Version,
                 Size=(uint)Marshal.SizeOf<EnvironmentProtocol.Message>(),Command=command,Generation=generation,Sequence=++sequence,
@@ -151,6 +160,9 @@ internal sealed class EnvironmentController(IEnvironmentBackend backend,Action<s
     private (ulong Id,uint State,uint Error,uint Reserved) lastTest;
     internal EnvironmentStatus Status {get;private set;}=new(EnvironmentPhase.Off,EnvironmentEffects.None,EnvironmentEffects.None,true);
     internal event Action<EnvironmentStatus>? StatusChanged;
+#if LOCAL_DEVELOPER
+    internal ulong RecoveredGeneration { get; private set; }
+#endif
     internal event Action<EnvironmentProtocol.Event>? EventRecorded;
     private void Set(EnvironmentStatus value){Status=value;StatusChanged?.Invoke(value);}
     private void Record(EnvironmentProtocol.Reply reply)
@@ -238,7 +250,17 @@ internal sealed class EnvironmentController(IEnvironmentBackend backend,Action<s
     private async Task StopLocked()
     {
         Set(Status with{Phase=EnvironmentPhase.Stopping,Requested=EnvironmentEffects.None});
-        if(session is not null){await session.StopAsync().ConfigureAwait(false);session=null;}
+        if(session is not null)
+        {
+#if LOCAL_DEVELOPER
+            ulong stopping = Status.Receipt?.Generation ?? 0;
+#endif
+            await session.StopAsync().ConfigureAwait(false);
+#if LOCAL_DEVELOPER
+            RecoveredGeneration = stopping;
+#endif
+            session=null;
+        }
         Set(new(EnvironmentPhase.Off,EnvironmentEffects.None,EnvironmentEffects.None,true));
     }
     internal async Task StopAsync()

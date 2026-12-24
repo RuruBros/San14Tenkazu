@@ -10,7 +10,11 @@ internal static partial class GameMemory
     internal static SeasonSnapshot ReadSeasonSnapshot(GameIdentity identity)
     {
         GameCapabilities.Require(identity,GameFeature.Seasons);
-        var profile=GameBuildProfiles.RequireNative(identity);
+        return ReadSeasonWorld(identity, GameBuildProfiles.RequireVisual(identity));
+    }
+
+    private static SeasonSnapshot ReadSeasonWorld(GameIdentity identity, GameBuildProfile profile)
+    {
         if (!IsSameGame(identity)) throw new InvalidOperationException("The season game process changed");
         IntPtr handle=OpenRead(identity.ProcessId);
         try

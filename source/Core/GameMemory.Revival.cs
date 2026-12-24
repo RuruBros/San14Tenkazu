@@ -55,7 +55,7 @@ internal static partial class GameMemory
         Guard(raw + 0x158 + (ulong)officer.Id * 8, BitConverter.GetBytes(officer.Address));
         Guard(identity.Classes.Officer + 0x18, BitConverter.GetBytes(CommandAt(identity, 0x2341F0)));
         Guard(CommandAt(identity, OfficerListAddRva), CommandStart(identity, OfficerListAddRva, OfficerListAddStart));
-        if (GameCommandProfile.Find(identity) is { } profile)
+        if (GameCommandProfile.ForDispatch(identity) is { } profile)
             Guard(CommandAt(identity, 0x2341F0), profile.Target(0x2341F0).Prefix);
 
         // The destination and its owner must still be the records used to make the plan.
@@ -155,7 +155,7 @@ internal static partial class GameMemory
         try
         {
             byte[] body = prepared.Body;
-            FrameFollowup[]? validators = GameCommandProfile.Find(identity) is null ? null
+            FrameFollowup[]? validators = GameCommandProfile.ForDispatch(identity) is null ? null
                 : [new(new(CommandAt(identity, 0x2341F0), 0, 0), [])];
             (string? why, int result) = RunOnFrame(handle, identity, _ => new(CommandAt(identity, OfficerListAddRva),
                 CommandStart(identity, OfficerListAddRva, OfficerListAddStart), 0, 0, [],

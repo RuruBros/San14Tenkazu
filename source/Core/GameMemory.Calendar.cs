@@ -14,6 +14,15 @@ internal static partial class GameMemory
         if (!layout.SameStorage(current) || layout.State == 0) throw new InvalidOperationException(L.Errors.StateMoved);
     }
 
+    private static void CheckClockWrite(IntPtr process, GameIdentity identity, GameLayout layout)
+    {
+        var profile = GameCommandProfile.CalendarProfile(identity);
+        foreach (ulong key in new ulong[] { 0x333480, 0x31CBA0 })
+            if (!CommandCodeMatches(process, identity, profile, identity.ModuleBase + profile.Target(key).Rva))
+                throw new InvalidDataException(L.Connection.EditCodeChanged);
+        RequireEditPage(process, layout.State + CalendarEdits.DateOffset, 5, PageReadWrite);
+    }
+
     internal static GameClock ReadCalendar(GameIdentity identity, GameLayout layout)
     {
         RequireCalendarLayout(identity, layout);
@@ -29,10 +38,7 @@ internal static partial class GameMemory
         if (identity.DataProfile is not null)
             return WithProfiledEditSession(identity, layout, (process, _) =>
             {
-                if (!CommandCodeMatches(process, identity, 0x333480, []) ||
-                    !CommandCodeMatches(process, identity, 0x31CBA0, []))
-                    throw new InvalidDataException(L.Connection.EditCodeChanged);
-                RequireEditPage(process, layout.State + CalendarEdits.DateOffset, 5, PageReadWrite);
+                CheckClockWrite(process, identity, layout);
                 return CalendarEdits.Apply(new ProcessMemory(process), layout.Tables.State, layout.State, identity.Classes.World, expected, target);
             });
         if (ReadPace(identity, layout) != GamePace.Paused) throw new InvalidOperationException(L.Calendar.PauseFirst);

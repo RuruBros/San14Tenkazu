@@ -57,9 +57,7 @@ internal static class SeasonNativeBundle
             if(Hash(File.ReadAllBytes(Path.Combine(directory,file.Key)))!=Hash(file.Value))
                 throw new InvalidDataException($"Native bundle file differs: {file.Key}");
     }
-#if LOCAL_DEVELOPER
     internal static void VerifyEmbedded(GameBuildProfile profile) => _ = ReadBundle(profile);
-#endif
 
     internal static void VerifySources(string seasonDirectory)
     {
@@ -110,7 +108,7 @@ internal static class SeasonNativeBundle
     internal static string ResolveForGame(GameIdentity game,string cacheRoot,Action<string>? log)
     {
         if(!GameMemory.IsSameGame(game))throw new InvalidDataException("Native bundle target process changed");
-        var profile=GameBuildProfiles.RequireNative(game);
+        var profile=GameBuildProfiles.RequireVisual(game);
         using var target=Process.GetProcessById(game.ProcessId);
         var residents=target.Modules.Cast<ProcessModule>().Where(m=>
             Path.GetFileName(m.FileName).Equals("SeasonBridge.dll",StringComparison.OrdinalIgnoreCase)).ToArray();

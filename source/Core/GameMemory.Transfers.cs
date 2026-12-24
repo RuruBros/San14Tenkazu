@@ -312,7 +312,7 @@ internal static partial class GameMemory
         if (handle == IntPtr.Zero) throw AccessError(L.Errors.NoWriteAccess);
         try
         {
-            var profiled = GameCommandProfile.Find(identity);
+            var profiled = GameCommandProfile.ForDispatch(identity);
             FrameFollowup[] functions = prepared.Checks.Concat(prepared.Changes).OfType<TransferCall>()
                 .Select(c => c.Invocation.Function).Distinct().Select(f => new FrameFollowup(new(f, 0, 0),
                     profiled is null ? TransferStarts[f - identity.ModuleBase] : [])).ToArray();
