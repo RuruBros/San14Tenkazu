@@ -28,6 +28,28 @@ internal sealed class DisasterTestWindow:W.Window
     internal readonly PlateButton ProfiledAiExtension = new(L.DeveloperUi.ProfiledAiExtensionRoundTrip) { IsEnabled = false };
     internal readonly PlateButton ProfiledRuntimeRules = new(L.DeveloperUi.ProfiledRuntimeRulesRoundTrip) { IsEnabled = false };
     internal readonly PlateButton NativeCommandSuite = new(L.DeveloperUi.NativeSuite) { IsEnabled = false };
+    internal readonly WC.ComboBox RoundTripChoice = new() { ItemsSource = L.DeveloperUi.RoundTripSelection.Split('|'),
+        SelectedIndex = 0, MinWidth = 110, VerticalContentAlignment = W.VerticalAlignment.Center };
+    internal AdvancedTrial? SelectedTrial => RoundTripChoice.SelectedIndex switch
+    {
+        0 => AdvancedTrial.Calendar, 1 => AdvancedTrial.Camera, 2 => AdvancedTrial.Season,
+        3 => AdvancedTrial.Rain, 4 => AdvancedTrial.Snow, _ => null
+    };
+    internal static readonly AdvancedTrial[] ReloadKinds = [AdvancedTrial.OwnedItems, AdvancedTrial.Alliance,
+        AdvancedTrial.GiveBase, AdvancedTrial.Captivity, AdvancedTrial.Transfer, AdvancedTrial.Revival,
+        AdvancedTrial.Independence, AdvancedTrial.Surrender, AdvancedTrial.Demo];
+    internal readonly WC.ComboBox ReloadChoice = new() { ItemsSource = L.DeveloperUi.ReloadChoices.Split('|'),
+        SelectedIndex = 0, MinWidth = 110, VerticalContentAlignment = W.VerticalAlignment.Center };
+    internal AdvancedTrial? SelectedReload => ReloadChoice.SelectedIndex is >= 0 and var i && i < ReloadKinds.Length ? ReloadKinds[i] : null;
+    internal readonly PlateButton ReloadTest = new(L.DeveloperUi.ReloadTest) { IsEnabled = false };
+    internal readonly PlateButton ReloadUse = new(L.DeveloperUi.ReloadUse) { IsEnabled = false };
+    internal readonly PlateButton ReloadStop = new(L.DeveloperUi.ReloadStop) { IsEnabled = false };
+    internal readonly PlateButton ReloadClear = new(L.DeveloperUi.ReloadClear) { IsEnabled = false };
+    internal readonly ReloadOverview CommandOverview = new();
+    internal readonly WC.TextBlock ReloadHint = new() { TextWrapping = W.TextWrapping.Wrap, Margin = new W.Thickness(0, 0, 0, 8) };
+    internal readonly PlateButton RoundTrip = new(L.DeveloperUi.RoundTripTest) { IsEnabled = false };
+    internal readonly PlateButton UseVisual = new(L.DeveloperUi.RoundTripUse) { IsEnabled = false };
+    internal readonly PlateButton StopVisual = new(L.DeveloperUi.RoundTripStop) { IsEnabled = false };
     internal readonly PlateButton ProfiledRender = new(L.DeveloperUi.ProfiledRenderCheck) { IsEnabled = false };
     internal readonly WC.TextBox CompatibilityLog=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=W.TextWrapping.Wrap,VerticalScrollBarVisibility=WC.ScrollBarVisibility.Auto};
     internal City? Target=>Cities.SelectedItem as City;
@@ -51,7 +73,7 @@ internal sealed class DisasterTestWindow:W.Window
     internal readonly WC.TextBox GeographyLog=new(){IsReadOnly=true,AcceptsReturn=true,TextWrapping=W.TextWrapping.Wrap,VerticalScrollBarVisibility=WC.ScrollBarVisibility.Auto};
     internal DisasterTestWindow()
     {
-        Title=L.DeveloperUi.WindowTitle;Width=650;Height=740;MinWidth=580;MinHeight=640;Background=CardSkin.Parchment;Foreground=CardSkin.Ink;
+        Title=L.DeveloperUi.WindowTitle;Width=720;Height=790;MinWidth=650;MinHeight=700;Background=CardSkin.Parchment;Foreground=CardSkin.Ink;
         WindowStartupLocation=W.WindowStartupLocation.CenterOwner;
         var root=new WC.DockPanel{Margin=new W.Thickness(20)};var form=new WC.StackPanel();WC.DockPanel.SetDock(form,WC.Dock.Top);root.Children.Add(form);root.Children.Add(Log);
         Tabs.Items.Add(new WC.TabItem{Header=L.DeveloperUi.DisasterTab,Content=root,Background=CardSkin.Parchment,Foreground=CardSkin.Ink,Padding=new W.Thickness(12,6,12,6)});Tabs.SelectedIndex=0;Content=Tabs;
@@ -75,12 +97,28 @@ internal sealed class DisasterTestWindow:W.Window
 
         var compatibility=new WC.DockPanel{Margin=new W.Thickness(20)};
         var heading=new WC.StackPanel();
-        heading.Children.Add(new WC.TextBlock{Text=L.DeveloperUi.CompatibilityInstructions,TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(0,0,0,14)});
+        heading.Children.Add(new WC.TextBlock{Text=L.DeveloperUi.ReadCompatibility + " · " + L.DeveloperUi.CompatibilityInstructions,TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(0,0,0,14)});
         var reads=new WC.WrapPanel();foreach(var b in new[]{ReadCompatibility,CompareLoadedRules,CancelCompatibility}){b.Margin=new W.Thickness(0,0,8,14);reads.Children.Add(b);}heading.Children.Add(reads);
         var edits=new WC.WrapPanel();
         foreach(var button in new[]{ProfiledRulesEdit,ProfiledAiEdit,ProfiledAiExtension,ProfiledRuntimeRules,NativeCommandSuite}){button.Margin=new W.Thickness(0,0,8,14);edits.Children.Add(button);}
         heading.Children.Add(edits);
-        WC.DockPanel.SetDock(heading,WC.Dock.Top);compatibility.Children.Add(heading);compatibility.Children.Add(CompatibilityLog);
+        var trips = new WC.WrapPanel();
+        foreach (var control in new W.FrameworkElement[] { RoundTripChoice, RoundTrip, UseVisual, StopVisual })
+        {
+            control.Margin = new W.Thickness(0, 0, 8, 12);
+            trips.Children.Add(control);
+        }
+        heading.Children.Add(trips);
+        var reload = new WC.WrapPanel();
+        foreach (var control in new W.FrameworkElement[] { ReloadChoice, ReloadTest, ReloadUse, ReloadStop, ReloadClear })
+        {
+            control.Margin = new W.Thickness(0, 0, 8, 6);
+            reload.Children.Add(control);
+        }
+        heading.Children.Add(reload);
+        heading.Children.Add(ReloadHint);
+        WC.DockPanel.SetDock(heading,WC.Dock.Top);compatibility.Children.Add(heading);
+        compatibility.Children.Add(CommandOverview.Build(CompatibilityLog));
         Tabs.Items.Add(new WC.TabItem{Header=L.DeveloperUi.CompatibilityTab,Content=compatibility,Background=CardSkin.Parchment,Foreground=CardSkin.Ink,Padding=new W.Thickness(12,6,12,6)});
         var geography=new WC.DockPanel{Margin=new W.Thickness(20)};var geographyHeading=new WC.StackPanel();
         geographyHeading.Children.Add(new WC.TextBlock{Text=L.DeveloperUi.GeographyInstructions,TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(0,0,0,14)});

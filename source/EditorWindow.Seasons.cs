@@ -216,6 +216,9 @@ internal sealed partial class EditorWindow
 #if LOCAL_DEVELOPER
         if(performanceCancellation is {} performance){performance.Cancel();e.Cancel=true;return;}
         if(compatibilityCancellation is {} diagnostic){diagnostic.Cancel();e.Cancel=true;return;}
+        if (reloadCancellation is not null) { e.Cancel = true; StopReload(); return; }
+        if(visualCancellation is not null || visualSession is not null)
+        { e.Cancel=true; await StopSelectedVisualAsync(); return; }
         if(developerChanging){e.Cancel=true;return;}
 #endif
         if(runtimeRulesChanging){e.Cancel=true;return;}

@@ -9,7 +9,14 @@ namespace San14Tenkazu;
 internal sealed partial class EditorWindow
 {
     private sealed record ProfiledRenderTrial(GameIdentity Game, GameLayout Layout, SeasonSnapshot Scene,
-        ulong SessionState, int Hour, string Path, long Started);
+        ulong SessionState, int Hour, string Path, long Started)
+    {
+        internal SeasonController? Season;
+        internal EnvironmentController? Environment;
+        internal RenderObservation? Observation;
+        internal bool CompleteLog = true;
+        internal bool Stable = true;
+    }
     private ProfiledRenderTrial? developerRenderTrial;
     private DispatcherTimer? developerRenderTimer;
     private bool developerRenderPolling;
@@ -50,7 +57,7 @@ internal sealed partial class EditorWindow
             string path = Path.Combine(directory, $"profiled-render-{DateTime.UtcNow:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}.jsonl");
             var trial = new ProfiledRenderTrial(identity, found, before, sessionState, expected.Hour, path, System.Diagnostics.Stopwatch.GetTimestamp());
             developerRenderTrial = trial;
-            WriteProfiledRender("before", new { identity.ProcessId, identity.ExeHash, before.Date.Year, before.Date.Month, before.Date.Day, expected.Hour,
+            WriteProfiledRender("before", new { identity.ProcessId, identity.StartTimeUtc, identity.ExeHash, sessionState, before.Date.Year, before.Date.Month, before.Date.Day, expected.Hour,
                 before.Identity.World, before.Identity.Scene, before.Identity.Driver });
             const EnvironmentEffects visuals = EnvironmentEffects.RainVisual | EnvironmentEffects.SnowVisual;
             var settings = environmentSettings with { Seasonal = true, Effects = visuals };
@@ -59,8 +66,13 @@ internal sealed partial class EditorWindow
                 environmentController?.Status is not { Phase: EnvironmentPhase.On, Actual: visuals, Receipt: { } environment } ||
                 render.Date != before.Date || System.Diagnostics.Stopwatch.GetElapsedTime(trial.Started).TotalSeconds >= 120)
                 throw new InvalidOperationException(L.DeveloperUi.GameFrameRejected);
+            trial.Season = seasonController;
+            trial.Environment = environmentController;
+            trial.Observation = RenderObservation.Capture(render, environmentController.Status, before.Date);
             WriteProfiledRender("on", new { before.Date.Year, before.Date.Month, before.Date.Day, render.Generation, environment.Frames,
-                environment.Weather, environment.LastEvent, visualOnly = true });
+                environment.Weather, environment.LastEvent, visualOnly = true, trial.Observation, screenVerified = false,
+                executionConfirmed = trial.CompleteLog && trial.Observation is not null });
+            ObserveRenderResult(trial, false, false, finished: false);
             developerRenderTimer = new(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background,
                 async (_, _) => await PollProfiledRenderCheck(), Dispatcher);
             developerRenderTimer.Start();
@@ -96,6 +108,8 @@ internal sealed partial class EditorWindow
                 {
                     var now = await Task.Run(() => GameMemory.ReadSeasonSnapshot(trial.Game));
                     if (now != trial.Scene) reason = "date-or-scene";
+                    if (trial.Observation is not { } capture || !capture.Continues(RenderObservation.Capture(
+                        trial.Season?.Status, trial.Environment?.Status, trial.Scene.Date))) trial.Stable = false;
                 }
                 catch (Exception error) { reason = error.Message; }
             }
@@ -117,7 +131,12 @@ internal sealed partial class EditorWindow
         bool season = await StopSeasonsAsync(false);
         if (!environment || !season)
         {
-            WriteProfiledRender("recovery-unconfirmed", new { reason, environment, season });
+            WriteProfiledRender("recovery-unconfirmed", new { reason, environment, season, screenVerified = false });
+            if (developerRenderTrial is { } incomplete)
+            {
+                incomplete.Stable = false;
+                ObserveRenderResult(incomplete, false, false, finished: true);
+            }
             developerMenu?.Append(L.Seasons.Unrestored);
             return false;
         }
@@ -130,17 +149,40 @@ internal sealed partial class EditorWindow
         if (developerRenderTrial is not { } trial) return;
         developerRenderTimer?.Stop();
         developerRenderTimer = null;
-        WriteProfiledRender("original-restored", new { reason, environmentRestored = true, rendererRestored = true, screenVerified = false });
+        trial.Stable &= reason is "manual-or-deadline" or "deadline" or "disconnect" or "close";
+        bool rendererRestored = trial.Observation?.SeasonRecovered(trial.Season?.Status) == true;
+        bool environmentRestored = trial.Environment is { } controller &&
+            trial.Observation?.EnvironmentRecovered(controller.Status, controller.RecoveredGeneration) == true;
+        bool confirmed = environmentRestored && rendererRestored && trial.CompleteLog;
+        WriteProfiledRender(confirmed ? "original-restored" : "recovery-unconfirmed", new { reason, environmentRestored, rendererRestored,
+            trial.Observation, trial.Stable, trial.CompleteLog, screenVerified = false });
+        ObserveRenderResult(trial, rendererRestored, environmentRestored, finished: true);
         developerRenderTrial = null;
         environmentApplied = null;
-        developerMenu?.Append(L.DeveloperUi.ProfiledRenderOff + " " + trial.Path);
+        developerMenu?.Append((confirmed && trial.CompleteLog ? L.DeveloperUi.ProfiledRenderOff : L.Compatibility.RecoveryPending)
+            + " " + trial.Path);
+    }
+
+    private void ObserveRenderResult(ProfiledRenderTrial trial, bool season, bool environment, bool finished)
+    {
+        bool observed = trial.Observation is not null && trial.Stable && trial.CompleteLog && game == trial.Game &&
+            layout is { } current && current.SameStorage(trial.Layout) && PlayState(snapshot) == trial.SessionState &&
+            snapshot?.Hour == trial.Hour && snapshot.Date == (trial.Scene.Date.Year, trial.Scene.Date.Month, trial.Scene.Date.Day);
+        foreach (var feature in new[] { GameFeature.Seasons, GameFeature.Environment })
+        {
+            bool recovered = feature == GameFeature.Seasons ? season : environment;
+            RecordLiveResult(trial.Game, c => c.Feature == feature,
+                observed ? LiveCheckState.Passed : LiveCheckState.Failed,
+                !finished || !trial.CompleteLog ? LiveCheckState.Unconfirmed :
+                recovered ? LiveCheckState.Passed : LiveCheckState.Failed);
+        }
     }
 
     private void WriteProfiledRender(string stage, object data)
     {
         if (developerRenderTrial is not { } trial) return;
         try { File.AppendAllText(trial.Path, JsonSerializer.Serialize(new { utc = DateTime.UtcNow, stage, data }) + System.Environment.NewLine); }
-        catch (Exception error) { AddLog(L.DeveloperUi.DiagnosticLogFailed + error.Message); }
+        catch (Exception error) { trial.CompleteLog = false; AddLog(L.DeveloperUi.DiagnosticLogFailed + error.Message); }
     }
 }
 #endif

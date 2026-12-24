@@ -37,5 +37,8 @@ internal sealed partial class EditorWindow
                 window.ShowSettings(null, preserveSelection: true);
         }
         advancedPermits.Clear();
+#if LOCAL_DEVELOPER
+        featureStates.Clear();
+#endif
     }
 }

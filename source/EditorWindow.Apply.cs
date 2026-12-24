@@ -53,7 +53,7 @@ internal sealed partial class EditorWindow
                 agreementPairs.Count == 0 && itemEdits.Length == 1 && edits.Count == 1;
             trial = await BeginNativeCommandTrialAsync(trialKind, identity, found,
                 edits.Select(edit => new { edit.Address, edit.Label, changes = edit.Changes.Select(change =>
-                    new { change.Field.Offset, change.Field.Label, change.Value }) }).ToArray(), single, restoreGivenBaseValues);
+                    new { change.Field.Offset, change.Field.Label, change.Value }) }).ToArray(), single, restoreGivenBaseValues, edits.ToArray());
 #endif
 
             var authorized = edits.Count > 0 && edits.All(IsAi) ? ForTrialGroup(identity, AdvancedTrial.Ai) : DataIdentity(identity);

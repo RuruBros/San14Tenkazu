@@ -6,9 +6,11 @@ namespace San14Tenkazu;
 
 internal sealed partial class EditorWindow
 {
-    private bool CanRunProfiledRuntimeRules => CanRunProfiledAi && !runtimeRulesChecking && !runtimeRulesChanging &&
-        runtimeRulesWindow?.HasPendingChanges != true && game is { } identity && RuntimeRuleBuildProfile.Find(identity) is not null &&
-        snapshot is { OriginalAbilityTableVerified: true } data && data.RuntimeRules == RuntimeRuleSettings.Original;
+    private bool CanRunProfiledRuntimeRules => CanRunProfiledAi(AdvancedTrial.Runtime) && !runtimeRulesChecking && !runtimeRulesChanging &&
+        runtimeRulesWindow?.HasPendingChanges != true && game is { } identity &&
+        snapshot is { OriginalAbilityTableVerified: true } data &&
+        (identity.ReadOnly ? data.RuntimeRules is null || data.RuntimeRules == RuntimeRuleSettings.Original :
+            RuntimeRuleBuildProfile.Find(identity) is not null && data.RuntimeRules == RuntimeRuleSettings.Original);
 
     private async Task RunProfiledRuntimeRules()
     {
@@ -33,12 +35,13 @@ internal sealed partial class EditorWindow
             try
             {
                 window.AppendCompatibility(L.DeveloperUi.ProfiledRuntimeRulesStarted + " " + path);
-                int passed = await Task.Run(() => GameMemory.RoundTripProfiledRuntimeRules(identity, found, expected, Record));
+                int passed = await CheckAndPublishTrialAsync(AdvancedTrial.Runtime, identity, found, expected, Record,
+                    () => GameMemory.RoundTripProfiledRuntimeRules(identity, found, expected, Record));
                 window.AppendCompatibility(L.DeveloperUi.ProfiledRuntimeRulesRestored(passed) + " " + path);
             }
             catch (Exception error)
             {
-                Record(new { stage = "failed", error = error.ToString() });
+                Record(new { stage = "failed", recoveryConfirmed = false, error = error.ToString() });
                 throw;
             }
         }

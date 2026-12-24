@@ -47,9 +47,31 @@ internal sealed partial class EditorWindow
         window.ProfiledAiExtension.Click += async () => await RunProfiledAiExtension();
         window.ProfiledRuntimeRules.Click += async () => await RunProfiledRuntimeRules();
         window.NativeCommandSuite.Click += async () => await StartNativeCommandSuiteStepAsync();
+        window.RoundTripChoice.SelectionChanged += (_, _) => UpdateDeveloperControls();
+        window.RoundTrip.Click += async () => await RunSelectedRoundTripAsync(window, use: false);
+        window.UseVisual.Click += async () => await RunSelectedRoundTripAsync(window, use: true);
+        window.StopVisual.Click += async () => await StopSelectedVisualAsync();
+        window.ReloadChoice.SelectionChanged += (_, _) => UpdateDeveloperControls();
+        window.ReloadTest.Click += async () => await RunReloadAsync(window, use: false);
+        window.ReloadUse.Click += async () => await RunReloadAsync(window, use: true);
+        window.ReloadStop.Click += () => StopReload();
+        window.ReloadClear.Click += () => ClearReceipt(window);
+        window.CommandOverview.RecoverSelected += async kind => await RestoreOwnedAsync(window, kind);
+        window.CommandOverview.ClearSelected += async index =>
+        {
+            if (index < DisasterTestWindow.ReloadKinds.Length)
+            {
+                window.ReloadChoice.SelectedIndex = index;
+                ClearReceipt(window);
+            }
+            else await ClearFeatureReceiptAsync(window, index - DisasterTestWindow.ReloadKinds.Length);
+        };
         window.ProfiledRender.Click += async () => await RunProfiledRenderCheck();
         bool closeAllowed=false,closePending=false;
         window.Closing+=async(_,e)=>{
+            if (reloadCancellation is not null) { e.Cancel = true; StopReload(); return; }
+            if (visualCancellation is not null || visualSession is not null)
+            { e.Cancel = true; await StopSelectedVisualAsync(); return; }
             if (heldProvocationReceipt is not null) { e.Cancel = true; return; }
             if (completeEditsCancellation is { } complete) { complete.Cancel(); e.Cancel = true; return; }
             if(performanceCancellation is {} measuring){measuring.Cancel();e.Cancel=true;return;}
@@ -95,10 +117,12 @@ internal sealed partial class EditorWindow
             !developerChanging && !seasonClosing && !seasonDisconnecting && heldProvocationReceipt is not null && game == heldProvocationReceipt.Identity;
         window.ProfiledRulesEdit.IsEnabled = available && CanRunProfiledRuleEdit;
         window.CompareLoadedRules.IsEnabled = available && CanReadLoadedRules;
-        window.ProfiledAiEdit.IsEnabled = available && CanRunProfiledAi;
-        window.ProfiledAiExtension.IsEnabled = available && CanRunProfiledAi;
+        window.ProfiledAiEdit.IsEnabled = available && CanRunProfiledAi(AdvancedTrial.Ai);
+        window.ProfiledAiExtension.IsEnabled = available && CanRunProfiledAi(AdvancedTrial.Extension);
         window.ProfiledRuntimeRules.IsEnabled = available && CanRunProfiledRuntimeRules;
         UpdateNativeCommandSuiteControls(window, available);
+        UpdateRoundTripControls(window, available);
+        UpdateReloadControls(window, available);
         window.ProfiledRender.IsEnabled = available && CanRunProfiledRenderCheck;
         window.SetReceipt(environmentController?.Status);
     }

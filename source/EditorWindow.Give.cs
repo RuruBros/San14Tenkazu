@@ -50,7 +50,7 @@ internal sealed partial class EditorWindow
             OfficerRecord ruler = BaseGrants.Ruler(before, force)!;
             ulong address = BaseGrants.Address(before, baseId);
 #if LOCAL_DEVELOPER
-            trial = await BeginNativeCommandTrialAsync(NativeCommandKind.Give, identity, found, new { baseId, force, ruler = ruler.Id });
+            trial = await BeginNativeCommandTrialAsync(NativeCommandKind.Give, identity, found, new CommandObservation.Grant(baseId, force, ruler.Id));
 #endif
             await Task.Run(() => GameMemory.GiveBase(identity, found, baseId, address, ruler.Id, ruler.Address));
             GameSnapshot after = await Task.Run(() => GameMemory.ReadSnapshot(identity, found));

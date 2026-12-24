@@ -234,6 +234,10 @@ internal sealed partial class EditorWindow
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or
             InvalidDataException or System.ComponentModel.Win32Exception or RuntimeRuleRecoveryException)
         {
+#if LOCAL_DEVELOPER
+            if (ex is GameMemory.AdvancedPermit.SelectorRestartException && identity.DataProfile?.Scope is { } scope)
+                HoldSelector(scope.Reader);
+#endif
             if (before is not null && identity.Permit is null)
             {
                 try

@@ -24,6 +24,11 @@ internal static partial class RenderChecks
     {
         bool compiled=typeof(EditorWindow).GetMethod("BuildDeveloperMenu",Hidden)!=null;
         Require(compiled==expected,"Developer entry point differs from requested package flavor");
+        Require((typeof(GameMemory.AdvancedPermit).GetMethod("Verify", Hidden | BindingFlags.Static) != null) == expected &&
+            (typeof(EditorWindow).GetMethod("CheckAndPublishTrialAsync", Hidden) != null) == expected &&
+            (typeof(EditorWindow).GetMethod("ObserveRenderResult", Hidden) != null) == expected &&
+            (typeof(EditorWindow).GetMethod("ObserveNativeSuiteSession", Hidden) != null) == expected,
+            "Live verification and issuance entry points differ from requested package flavor");
         Require((typeof(EditorWindow).Assembly.GetType("San14Tenkazu.DisasterTestWindow")!=null)==expected,"Developer window leaked into public assembly");
         Require((typeof(EnvironmentController).GetMethod("TestAsync",Hidden)!=null)==expected,"Developer controller entry point differs from package flavor");
         Require(typeof(GameMemory).GetMethods(Hidden|BindingFlags.Static).Any(m=>m.Name=="ReadNoticeTypography")==expected,"Read-only typography entry leaked into public build");
@@ -62,6 +67,39 @@ internal static partial class RenderChecks
             (typeof(EditorWindow).GetMethod("FindNativeCommandContinuation",Hidden|BindingFlags.Static)!=null)==expected&&
             typeof(GameMemory).GetMethods(Hidden|BindingFlags.Static).Any(m=>m.Name=="ReadNativeTrialCamera")==expected,
             "Native command suite leaked into public build");
+        Require((typeof(EditorWindow).GetMethod("RunReloadAsync", Hidden) != null) == expected &&
+            (typeof(EditorWindow).GetMethod("PickReloadTarget", Hidden) != null) == expected &&
+            (typeof(EditorWindow).GetField("reloadCancellation", Hidden) != null) == expected &&
+            (typeof(GameMemory.AdvancedPermit).GetNestedType("ReloadRun", BindingFlags.NonPublic) != null) == expected,
+            "Reload verification entry points differ from developer packaging");
+        Require((typeof(EditorWindow).GetMethod("RestoreOwnedAsync", Hidden) != null) == expected &&
+            (typeof(GameMemory.AdvancedPermit).GetMethod("RestoreOwned", Hidden | BindingFlags.Static) != null) == expected &&
+            (typeof(GameMemory.AdvancedPermit).GetNestedType("SelectorOwner", BindingFlags.NonPublic) != null) == expected,
+            "Manual recovery must be confined to the developer build");
+        Require((typeof(EditorWindow).GetMethod("ClearFeatureReceiptAsync", Hidden) != null) == expected &&
+            (typeof(EditorWindow).GetMethod("ReviewFeaturesAsync", Hidden) != null) == expected &&
+            (typeof(GameMemory.AdvancedPermit).GetMethod("ReviewFeatures", BindingFlags.Static | BindingFlags.NonPublic) != null) == expected &&
+            (typeof(GameMemory.AdvancedPermit).GetNestedType("FeatureHistory", BindingFlags.NonPublic) != null) == expected,
+            "Feature storage, reset and recheck entry points differ from developer packaging");
+        Require((typeof(GameMemory.AdvancedPermit).GetNestedType("PriorTrials", BindingFlags.NonPublic) != null) == expected &&
+            (typeof(GameMemory).GetMethod("WithFingerprints", BindingFlags.Static | BindingFlags.NonPublic) != null) == expected &&
+            (typeof(EditorWindow).GetMethod("CanDiscover", Hidden) != null) == expected,
+            "Cross-version import must be confined to the developer build");
+        Require((typeof(EditorWindow).GetMethod("ClearReceipt", Hidden) != null) == expected &&
+            (typeof(EditorWindow).Assembly.GetType("San14Tenkazu.DisasterTestWindow")?.GetField("ReloadClear", Hidden) != null) == expected &&
+            (typeof(GameMemory.AdvancedPermit).GetNestedType("ReloadStore", BindingFlags.NonPublic) != null) == expected,
+            "Protected command history or reset entry point differs from developer packaging");
+        Require((typeof(EditorWindow).GetMethod("PublishReloadGrants", Hidden) != null) == expected &&
+            (typeof(EditorWindow).GetField("reloadHistory", Hidden) != null) == expected &&
+            (typeof(GameMemory.AdvancedPermit).GetMethod("ReviewReloads", Hidden | BindingFlags.Static) != null) == expected &&
+            (typeof(GameMemory.AdvancedPermit).GetNestedType("ReloadHistory", BindingFlags.NonPublic) != null) == expected &&
+            (typeof(EditorWindow).Assembly.GetType("San14Tenkazu.ReloadOverview") != null) == expected,
+            "Command revalidation or progress UI differs from developer packaging");
+        Require((typeof(EditorWindow).GetMethod("RunSelectedRoundTripAsync",Hidden)!=null)==expected &&
+            (typeof(GameMemory).GetMethod("RoundTripCamera",Hidden|BindingFlags.Static)!=null)==expected &&
+            (typeof(GameMemory.AdvancedPermit).GetNestedType("VisualSession",BindingFlags.NonPublic)!=null)==expected &&
+            (typeof(GameMemory).Assembly.GetType("San14Tenkazu.ClientSamples")!=null)==expected,
+            "Command or visual trial availability differs from developer packaging");
         Require((typeof(EditorWindow).GetMethod("RunProfiledRenderCheck",Hidden)!=null)==expected,"Profiled render diagnostic leaked into public build");
         Require((typeof(EditorWindow).GetMethod("DeveloperEnvironmentEvidence",Hidden|BindingFlags.Static)!=null)==expected,"Native receipt diagnostic leaked into public build");
         Require((typeof(EditorWindow).GetMethod("PrepareDeveloperNoticeScene",Hidden)!=null)==expected&&
@@ -78,6 +116,7 @@ internal static partial class RenderChecks
         CheckLoadedRuleComparison();
         CheckDeveloperEntry();
         CheckNativeCommandContinuation();
+        CheckRoundTripAvailability();
         CheckDeveloperGeography();
         CheckProfiledRuleRoundTrip();
         CheckProfiledAiRoundTrip();
@@ -132,9 +171,28 @@ internal static partial class RenderChecks
                 "Trait diagnostic action and result log must fit the second tab");
             window.Tabs.SelectedIndex=2;window.SetCompatibilityAvailable(true,false);window.UpdateLayout();
             Require(window.ReadCompatibility.IsEnabled&&!window.CancelCompatibility.IsEnabled&&window.CompatibilityLog.ActualHeight>100,"Compatibility tab layout missing");
+            CheckReloadOverview(window);
             Require(window.NativeCommandSuite.IsVisible&&!window.NativeCommandSuite.IsEnabled,
                 "One native command suite entry should be visible and disabled offline");
-            window.SetCompatibilityAvailable(false,true);
+            Require(window.RoundTrip.IsVisible && window.RoundTripChoice.IsVisible && window.UseVisual.IsVisible &&
+                window.StopVisual.IsVisible && !window.RoundTrip.IsEnabled && !window.UseVisual.IsEnabled &&
+                !window.StopVisual.IsEnabled && window.RoundTripChoice.Items.Count == 5, "Trial choices must be present and inert offline");
+            foreach (var kind in new[] { AdvancedTrial.Calendar, AdvancedTrial.Camera, AdvancedTrial.Season, AdvancedTrial.Rain, AdvancedTrial.Snow })
+            {
+                Require(window.SelectedTrial == kind, "Trial selection is mapped to the wrong operation");
+                window.RoundTripChoice.SelectedIndex++;
+            }
+            Require(window.ReloadChoice.IsVisible && window.ReloadChoice.Items.Count == 9 && window.ReloadTest.IsVisible &&
+            window.ReloadUse.IsVisible && window.ReloadStop.IsVisible && !window.ReloadTest.IsEnabled &&
+            !window.ReloadUse.IsEnabled && !window.ReloadStop.IsEnabled, "Reload trials must be visible and inert offline");
+        foreach (var command in new[] { GameCommand.OwnedItems, GameCommand.Alliance, GameCommand.GiveBase, GameCommand.Captivity,
+            GameCommand.Transfer, GameCommand.Revival, GameCommand.Independence, GameCommand.Surrender, GameCommand.Demo })
+        {
+            Require(window.SelectedReload is { } selected && AdvancedTrialPolicy.ReloadCommand(selected) == command,
+                "Wrong reload command for " + command);
+            window.ReloadChoice.SelectedIndex++;
+        }
+        window.SetCompatibilityAvailable(false,true);
             Require(!window.ReadCompatibility.IsEnabled&&window.CancelCompatibility.IsEnabled,"Read-only cancellation must remain enabled while reading");
             Console.WriteLine("PASS local developer WPF choices, distinct actions, cancellation, receipt, typography and preview provenance");
         }finally{window.Close();}

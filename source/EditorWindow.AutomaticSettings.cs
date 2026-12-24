@@ -39,6 +39,9 @@ internal sealed partial class EditorWindow
         try
         {
             if (game is { } connected && await Task.Run(() => automaticGameAccess.Same(connected))) return;
+#if LOCAL_DEVELOPER
+            if (game is not null) ObserveReloadProcess(null);
+#endif
             if (game is not null && (HasPendingEdits || registeredEditor?.HasPending == true))
             { AutomaticPendingEditsNotice(); return; }
             if (game is not null && !await DisconnectAsync(L.AutomaticSettings.Waiting)) return;
@@ -58,6 +61,9 @@ internal sealed partial class EditorWindow
                 (id, expected) => runtimeRuleFile.For(id).Read() == expected, automaticGameCancellation.Token));
             if (automaticGameCancellation.IsCancellationRequested) return;
             candidate = observation.Identity;
+#if LOCAL_DEVELOPER
+            ObserveReloadProcess(candidate);
+#endif
             if (candidate is {} observed && observation.Session is {} session) ObserveSession(observed, session);
             switch (observation.Phase)
             {

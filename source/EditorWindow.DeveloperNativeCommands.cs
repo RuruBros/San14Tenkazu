@@ -17,6 +17,7 @@ internal sealed partial class EditorWindow
         internal bool AwaitingReload, Executing;
         internal GameSnapshot? Armed;
         internal int CameraTile;
+        internal object? Target;
         internal NativeCommandKind Kind => NativeCommandSequence[Completed];
         internal void Record(object row)
         {
@@ -61,8 +62,39 @@ internal sealed partial class EditorWindow
             snapshot?.Session is { IsPlaying: true } && layout is not null && !HasPendingEdits && !RulesPending);
     }
 
+    private sealed record PendingReload(GameIdentity Game, string Journal, GameCommand Command, bool TitleSeen);
+    private PendingReload? pendingCommandReload;
+
+    private static GameCommand ObservedCommand(NativeCommandKind kind) => kind switch
+    {
+        NativeCommandKind.Camera => GameCommand.Camera, NativeCommandKind.Calendar => GameCommand.Calendar,
+        NativeCommandKind.Item => GameCommand.OwnedItems, NativeCommandKind.Alliance => GameCommand.Alliance,
+        NativeCommandKind.Give => GameCommand.GiveBase, NativeCommandKind.Capture => GameCommand.Captivity,
+        NativeCommandKind.Transfer => GameCommand.Transfer, NativeCommandKind.Revival => GameCommand.Revival,
+        NativeCommandKind.Independence => GameCommand.Independence, NativeCommandKind.Surrender => GameCommand.Surrender,
+        NativeCommandKind.Demo => GameCommand.Demo, _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
     private void ObserveNativeSuiteSession(GameIdentity identity, GameSessionObservation session)
     {
+        // Keep the continuation journal's ordering and length checks intact.
+        // A title transition and a later playing world are observations only.
+        if (pendingCommandReload is { } pending && pending.Game == identity)
+        {
+            bool title = session.Phase == GameSessionPhase.Title && !pending.TitleSeen;
+            bool loaded = pending.TitleSeen && session.IsPlaying && session.Entries.Length >= 3 && session.Entries[2].Address != 0;
+            if (title || loaded)
+            {
+                var row = new { utc = DateTime.UtcNow, identity.ProcessId, identity.StartTimeUtc, identity.ExeHash,
+                    command = pending.Command.ToString(), stage = title ? "title-observed" : "reload-observed",
+                    playState = loaded ? session.Entries[2].Address : 0UL,
+                    recovery = (loaded ? LiveCheckState.ReloadObserved : LiveCheckState.ReloadRequired).ToString(),
+                    recoveryConfirmed = false };
+                Keep(() => File.AppendAllText(pending.Journal + ".boundaries.jsonl",
+                    JsonSerializer.Serialize(row) + System.Environment.NewLine), L.Compatibility.LogFailed);
+                pendingCommandReload = loaded ? null : pending with { TitleSeen = true };
+            }
+        }
         if (session.Phase != GameSessionPhase.Title) return;
         nativeCommandTitle = (identity, DateTime.UtcNow);
         if (nativeCommandSuite is not { } suite || suite.Game != identity) return;
@@ -154,6 +186,9 @@ internal sealed partial class EditorWindow
             }
             var suite = nativeCommandSuite;
             var fresh = await Task.Run(() => ReadNativeTrialSnapshot(identity, found, requirePause: true));
+            if ((suite.Kind == NativeCommandKind.Demo ? !fresh.IsDemoPlay : fresh.ActivePlayer is null) ||
+                suite.Kind == NativeCommandKind.Surrender && !CommandObservation.CompleteSurrenderWorld(found, fresh))
+                throw new InvalidOperationException(L.Errors.StateMoved);
             suite.Record(new { stage = "armed", command = suite.Kind.ToString(), fresh.Date, fresh.Hour, fresh.PlayerForce });
             suite.Armed = fresh;
             window.AppendCompatibility(L.DeveloperUi.NativeSuiteStep(suite.Completed + 1, NativeCommandSequence.Length,
@@ -180,7 +215,7 @@ internal sealed partial class EditorWindow
     }
 
     private async Task<NativeCommandSuite?> BeginNativeCommandTrialAsync(NativeCommandKind? kind, GameIdentity identity,
-        GameLayout found, object target, bool single = true, bool restoreGivenBaseValues = false)
+        GameLayout found, object target, bool single = true, bool restoreGivenBaseValues = false, RecordEdit[]? changes = null)
     {
         if (nativeCommandSuite is not { Armed: { } baseline } suite) return null;
         if (suite.Executing && suite.Kind == NativeCommandKind.Give && kind is null && restoreGivenBaseValues) return null;
@@ -189,7 +224,9 @@ internal sealed partial class EditorWindow
         var fresh = await Task.Run(() => ReadNativeTrialSnapshot(identity, found, requirePause: true));
         if (game != identity || suite.Game != identity || !ReferenceEquals(suite.Armed, baseline) ||
             baseline.Session!.Entries[2].Address != fresh.Session!.Entries[2].Address ||
-            fresh.Date != baseline.Date || fresh.Hour != baseline.Hour || fresh.PlayerForce != baseline.PlayerForce)
+            fresh.Date != baseline.Date || fresh.Hour != baseline.Hour || fresh.PlayerForce != baseline.PlayerForce ||
+            (kind == NativeCommandKind.Demo ? !fresh.IsDemoPlay : !fresh.SamePlayerAs(baseline)) ||
+            kind == NativeCommandKind.Surrender && !CommandObservation.CompleteSurrenderWorld(found, fresh))
             throw new InvalidOperationException(L.Errors.StateMoved);
         GameMemory.NativeTrialCamera? camera = null;
         if (kind == NativeCommandKind.Camera && target is int tile)
@@ -199,6 +236,7 @@ internal sealed partial class EditorWindow
             suite.CameraTile = tile;
         }
         suite.Record(new { stage = "before", command = kind.ToString(), target, state = NativeTrialState(fresh), camera });
+        suite.Target = changes ?? target;
         suite.Armed = fresh;
         suite.Executing = true;
         return suite;
@@ -227,13 +265,19 @@ internal sealed partial class EditorWindow
                 throw new InvalidOperationException(L.DeveloperUi.NativeCameraUnconfirmed(camera.X, camera.Z, camera.TargetX, camera.TargetZ));
         }
         var after = await Task.Run(() => ReadNativeTrialSnapshot(identity, found, requirePause: false));
-        if (before.Session!.Entries[2].Address != after.Session!.Entries[2].Address ||
-            (kind != NativeCommandKind.Calendar && after.Date != before.Date) || after.Hour != before.Hour ||
-            (kind != NativeCommandKind.Demo && after.PlayerForce != before.PlayerForce))
+        var command = ObservedCommand(kind);
+        if (game != identity || suite.Game != identity || suite.Target is null ||
+            command == GameCommand.Surrender && !CommandObservation.CompleteSurrenderWorld(found, after) ||
+            !CommandObservation.Confirm(command, suite.Target, before, after, camera?.AtTarget == true))
             throw new InvalidOperationException(L.Errors.StateMoved);
-        suite.Record(new { stage = "after", command = kind.ToString(), state = NativeTrialState(after), camera });
+        var recovery = kind == NativeCommandKind.Camera ? LiveCheckState.Unconfirmed : LiveCheckState.ReloadRequired;
+        suite.Record(new { stage = "after", command = kind.ToString(), state = NativeTrialState(after), camera,
+            targetConfirmed = true, recovery = recovery.ToString(), recoveryConfirmed = false });
         if (suite.Completed + 1 == NativeCommandSequence.Length)
             suite.Record(new { stage = "all-confirmed", passed = suite.Completed + 1 });
+        if (kind != NativeCommandKind.Camera) pendingCommandReload = new(identity, suite.Journal, command, false);
+        RecordLiveResult(identity, c => c.Command == command, LiveCheckState.Passed, recovery);
+        suite.Target = null;
         suite.Armed = null;
         suite.Executing = false;
         suite.Completed++;
@@ -255,7 +299,11 @@ internal sealed partial class EditorWindow
         suite.Armed = null;
         suite.Executing = false;
         suite.AwaitingReload = suite.Kind != NativeCommandKind.Camera;
-        suite.Record(new { stage = "failed", command = suite.Kind.ToString(), error = error.ToString() });
+        suite.Target = null;
+        var command = ObservedCommand(suite.Kind);
+        if (suite.AwaitingReload) pendingCommandReload = new(suite.Game, suite.Journal, command, false);
+        RecordLiveResult(suite.Game, c => c.Command == command, LiveCheckState.Failed, LiveCheckState.Unconfirmed);
+        suite.Record(new { stage = "failed", command = suite.Kind.ToString(), error = error.ToString(), recoveryConfirmed = false });
         developerMenu?.AppendCompatibility(L.DeveloperUi.ExecutionFailed + error.Message + " " + suite.Journal);
     }
 

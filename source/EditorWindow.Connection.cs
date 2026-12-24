@@ -50,6 +50,11 @@ internal sealed partial class EditorWindow
         if (data.Session is { } session) ObserveSession(identity, session);
         bool replaced = !layout!.SameStorage(found);
         if (replaced || PlayState(snapshot) != PlayState(data)) ClearAdvancedReview();
+#if LOCAL_DEVELOPER
+        if (snapshot is { } previous && (previous.PlayerForce != data.PlayerForce ||
+            previous.DemoFlag != data.DemoFlag || previous.Date != data.Date && reloadStates.ContainsValue(ReloadAvailability.NoTarget)))
+            ClearReloadAccess();
+#endif
         if (replaced) undoHistory.RemoveAll(h => h.Rule is null);
         if (compatibilityReview is { } review && !review.Scope.Matches(identity, found, data.Session))
             ClearCompatibility();
@@ -67,6 +72,7 @@ internal sealed partial class EditorWindow
     private void ObserveSession(GameIdentity identity, GameSessionObservation session)
     {
 #if LOCAL_DEVELOPER
+        ObserveReloadProcess(identity);
         ObserveNativeSuiteSession(identity, session);
 #endif
         string evidence = $"Game session: PID={identity.ProcessId}, startUtc={identity.StartTimeUtc:O}, SHA-256={identity.ExeHash}, {session.Evidence}";
@@ -249,6 +255,9 @@ internal sealed partial class EditorWindow
     // A close, disconnect or session change can run between any two awaits.
     private async Task ReapplyConnectionSettingsAsync(GameIdentity identity, bool retry, bool initial = false)
     {
+#if LOCAL_DEVELOPER
+        if (reloadCancellation is not null) return;
+#endif
         if (identity.ReadOnly)
         {
             await ReviewConnectionAsync(identity, retry);
@@ -375,6 +384,8 @@ internal sealed partial class EditorWindow
     {
         if(seasonDisconnecting||seasonClosing||environmentChanging)return false;
 #if LOCAL_DEVELOPER
+        if(visualCancellation is not null || visualSession is not null)
+        { await StopSelectedVisualAsync(); return false; }
         if(developerChanging)return false;
 #endif
         bool wasBusy=busy;
@@ -478,7 +489,7 @@ internal sealed partial class EditorWindow
         try
         {
             AddLog(L.Auto.Request((data.PlayerForce > 0 ? data.ForceName(data.PlayerForce) : L.Terms.None), data.ForceName(force)));
-            DemoEnd end = await RunNativeCommandAsync(NativeCommandKind.Demo, identity, found, new { force },
+            DemoEnd end = await RunNativeCommandAsync(NativeCommandKind.Demo, identity, found, new CommandObservation.Demo(force),
                 () => GameMemory.EndDemoPlay(identity, found, force));
             GameSnapshot fresh = await Task.Run(() => GameMemory.ReadSnapshot(identity, found));
             snapshot = fresh;

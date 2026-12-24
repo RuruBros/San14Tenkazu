@@ -32,7 +32,7 @@ internal sealed partial class EditorWindow
             if (!ConfirmWrite(plan.Summary)) return;
             AddLog(plan.Summary);
             foreach (string line in await RunNativeCommandAsync(NativeCommandKind.Transfer, identity, found,
-                new { officer.Id, transfer = kind.ToString(), target }, () => GameMemory.ApplyTransfer(identity, found, data, officer, kind, target, plan))) AddLog(line);
+                new CommandObservation.Move(officer.Id, kind.ToString(), target), () => GameMemory.ApplyTransfer(identity, found, data, officer, kind, target, plan))) AddLog(line);
             // Existing undo entries can refer to governors/policy slots changed by native succession.
             undoHistory.Clear();
             status.Text = L.Transfers.NativeCompleted;

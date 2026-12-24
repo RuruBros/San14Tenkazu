@@ -5,22 +5,27 @@ namespace San14Tenkazu;
 
 internal sealed partial class EditorWindow
 {
-    private bool CanRunProfiledAi => !developerChanging && !busy && !refreshing && !HasPendingEdits &&
+    private bool CanRunProfiledAi(AdvancedTrial kind) => !developerChanging && !busy && !refreshing && !HasPendingEdits &&
         !RulesPending && !environmentChanging && layout is not null &&
-        game is { } identity && AiBuildProfile.IsNovember(identity) &&
-        snapshot is { Pace: GamePace.Paused, PlayerForce: > 0, Session.IsPlaying: true } &&
+        (kind != AdvancedTrial.Extension || !SelectorRestartRequired) &&
+        game is { } identity && (AiBuildProfile.IsNovember(identity)
+            ? advancedReview is { } report && TrialFingerprint.Current(identity, kind, report)
+            : CandidateAvailable(identity, kind)) &&
+        snapshot is { Pace: GamePace.Paused, ActivePlayer: not null, Session.IsPlaying: true } &&
         (environmentController is null || environmentController.Status is { Phase: EnvironmentRules.EnvironmentPhase.Off, Restored: true }) &&
-        seasonController?.Status is { Phase: Seasons.SeasonPhase.Off, OriginalRestored: true, Requested: false };
+        (identity.ReadOnly && seasonController is null ||
+            seasonController?.Status is { Phase: Seasons.SeasonPhase.Off, OriginalRestored: true, Requested: false });
 
     private Task RunProfiledAiEdit() => RunProfiledAiDiagnostic(extension: false);
     private Task RunProfiledAiExtension() => RunProfiledAiDiagnostic(extension: true);
 
     private async Task RunProfiledAiDiagnostic(bool extension)
     {
-        if (!CanRunProfiledAi || developerMenu is not { } window || game is not { } identity ||
+        var kind = extension ? AdvancedTrial.Extension : AdvancedTrial.Ai;
+        if (!CanRunProfiledAi(kind) || developerMenu is not { } window || game is not { } identity ||
             layout is not { } found || snapshot is not { } expected ||
             !Confirm(extension ? L.DeveloperUi.ProfiledAiExtensionConfirm : L.DeveloperUi.ProfiledAiConfirm, defaultNo: true) ||
-            !CanRunProfiledAi || game != identity || layout is not { } current || !current.SameStorage(found))
+            !CanRunProfiledAi(kind) || game != identity || layout is not { } current || !current.SameStorage(found))
             return;
         developerChanging = true;
         SetBusy(true, scanning: false);
@@ -38,20 +43,25 @@ internal sealed partial class EditorWindow
             {
                 if (extension)
                 {
-                    var trees = LoadAiTrees(quiet: true) ?? throw new InvalidOperationException(L.Ai.TreeChanged);
+                    var trees = identity.ReadOnly ? null : LoadAiTrees(quiet: true) ?? throw new InvalidOperationException(L.Ai.TreeChanged);
                     string stamp = aiStamp;
-                    await Task.Run(() => GameMemory.RoundTripNovemberAiExtension(identity, found, trees, stamp, Record));
+                    await CheckAndPublishTrialAsync(kind, identity, found, expected, Record, () =>
+                    {
+                        GameMemory.RoundTripNovemberAiExtension(identity, found, trees!, stamp, Record);
+                        return 1;
+                    });
                     window.AppendCompatibility(L.DeveloperUi.ProfiledAiExtensionRestored + " " + path);
                 }
                 else
                 {
-                    int passed = await Task.Run(() => GameMemory.RoundTripProfiledAi(identity, found, expected, Record));
+                    int passed = await CheckAndPublishTrialAsync(kind, identity, found, expected, Record,
+                        () => GameMemory.RoundTripProfiledAi(identity, found, expected, Record));
                     window.AppendCompatibility(L.DeveloperUi.ProfiledAiResult(passed) + " " + path);
                 }
             }
             catch (Exception error)
             {
-                Record(new { stage = "failed", error = error.ToString() });
+                Record(new { stage = "failed", recoveryConfirmed = false, error = error.ToString() });
                 throw;
             }
         }
