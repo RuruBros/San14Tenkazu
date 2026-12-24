@@ -28,6 +28,8 @@ public class ForceSurrenderTests
     {
         var data = Game(player: player);
         Assert.Null(data.ActivePlayer);
+        Assert.False(AdvancedTrialPolicy.PlayerEligible(data, AdvancedTrial.Surrender));
+        Assert.Empty(ReloadTarget.Sources(data, AdvancedTrial.Surrender));
         Assert.Throws<InvalidOperationException>(() => ForceSurrenders.Prepare(data, [2], 1));
         var request = ForceSurrenders.Prepare(Game(), [2], 1).Single();
         Assert.Throws<InvalidOperationException>(() => ForceSurrenders.Validate(data, request));
@@ -57,7 +59,8 @@ public class ForceSurrenderTests
             Assert.Throws<InvalidOperationException>(() => ForceSurrenders.Prepare(data, [2], 3));
             if (id != 1) continue;
             Assert.Null(data.ActivePlayer);
-            }
+            Assert.Empty(ReloadTarget.Sources(data, AdvancedTrial.Surrender));
+        }
     }
 
     [Fact]

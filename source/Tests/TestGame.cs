@@ -235,6 +235,12 @@ internal sealed class TestGame
         return this;
     }
 
+    internal TestGame AtDate(GameCalendarDate value)
+    {
+        date = (value.Year, value.Month, value.Day);
+        return this;
+    }
+
     internal TestGame WithoutDate()
     {
         date = null;

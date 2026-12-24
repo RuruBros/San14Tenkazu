@@ -102,6 +102,8 @@ public sealed class OfficerStatusChangeTests
         var data = Game(2).Build();
         Assert.Equal(L.Transfers.StateChanged, OfficerCaptivity.Plan(data, new(12, 2)).Refusal);
         Assert.Equal(L.Transfers.StateChanged, Transfers.Plan(data, data.OfficerById[12], Transfer.Move, 2).Refusal);
+        Assert.DoesNotContain(12, ReloadTarget.Sources(Game(2).Build(playerForce: 1), AdvancedTrial.Captivity));
+        Assert.DoesNotContain(12, ReloadTarget.Sources(Game(2).Build(playerForce: 1), AdvancedTrial.Transfer));
     }
 
     [Fact]
